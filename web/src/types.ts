@@ -226,12 +226,11 @@ export interface FindingRow {
 }
 
 export interface UnmetDependency {
-  taskId: string;
   dependsOnTaskId: string;
   dependsOnNumber: number;
-  kind: string;
-  currentStage: string;
-  currentStatus: string;
+  requiredKind: string;
+  actualStage: string;
+  title: string;
 }
 
 export interface TaskDetailResponse {

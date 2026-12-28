@@ -863,13 +863,13 @@ export function TaskDetail({
             ) : (
               <ul className="space-y-1.5">
                 {data.unmet.map((u) => (
-                  <li key={`${u.dependsOnTaskId}:${u.kind}`}>
+                  <li key={`${u.dependsOnTaskId}:${u.requiredKind}`}>
                     <button
                       type="button"
                       onClick={() => onSelectTask(u.dependsOnNumber)}
                       className="inline-flex items-center gap-1.5 text-left text-[#58a6ff] hover:underline"
                     >
-                      {isClosedStage(u.currentStage) ? (
+                      {isClosedStage(u.actualStage) ? (
                         <TaskDoneIcon className="h-3.5 w-3.5 text-[#a371f7]" />
                       ) : (
                         <TaskOpenIcon className="h-3.5 w-3.5 text-[#d29922]" />
@@ -878,7 +878,7 @@ export function TaskDetail({
                         #{u.dependsOnNumber}
                       </span>
                       <span className="text-[#848d97]">
-                        needs {u.kind} ({humanStage(u.currentStage)})
+                        needs {u.requiredKind} ({humanStage(u.actualStage)})
                       </span>
                     </button>
                   </li>
