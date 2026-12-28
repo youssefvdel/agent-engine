@@ -35,6 +35,37 @@ export function homePath(home?: string): string {
   return resolve(value);
 }
 
+export function objectStoreDir(home?: string): string {
+  return join(homePath(home), "objects");
+}
+
+export function worktreesDir(home?: string): string {
+  return join(homePath(home), "worktrees");
+}
+
+export function backupsDir(home?: string): string {
+  return join(homePath(home), "backups");
+}
+
+export function ensureSecureDir(dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    // Non-fatal on filesystems that disallow chmod; doctor reports mode.
+  }
+  return dir;
+}
+
+export function hardenFileMode(file: string): void {
+  if (!existsSync(file)) return;
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // Non-fatal on filesystems that disallow chmod; doctor reports mode.
+  }
+}
+
 function migrationVersion(db: Database): number {
   const row = db
     .query<{ user_version: number }, []>("PRAGMA user_version")
@@ -102,15 +133,6 @@ function assertSchema(db: Database): void {
     );
   }
   assertMigrationChecksums(db, SCHEMA_VERSION);
-}
-
-function hardenFileMode(file: string): void {
-  if (!existsSync(file)) return;
-  try {
-    chmodSync(file, 0o600);
-  } catch {
-    // Non-fatal on filesystems that disallow chmod; doctor reports mode.
-  }
 }
 
 export class Store {

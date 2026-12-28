@@ -9,10 +9,10 @@
   "scripts": {
     "cli": "bun src/cli.ts",
     "typecheck": "bun check --no-script",
-    "lint": "bun lint --no-script --type-aware --max-warnings 0 src tests",
-    "fmt:check": "bun fmt --check src tests",
+    "lint": "bun lint --no-script --type-aware --max-warnings 0 adapters src tests",
+    "fmt:check": "bun fmt --check adapters src tests",
     "test": "bun test",
-    "check": "bun check --no-script && bun lint --no-script --type-aware --max-warnings 0 src tests && bun fmt --check src tests && bun test",
+    "check": "bun check --no-script && bun lint --no-script --type-aware --max-warnings 0 adapters src tests && bun fmt --check adapters src tests && bun test",
     "build": "bun build --compile src/cli.ts --outfile dist/meldrail"
   },
   "engines": {

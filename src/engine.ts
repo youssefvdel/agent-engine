@@ -1,24 +1,71 @@
-import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  recoverStaleCheckRuns,
+  runAllChecks,
+  runSingleCheck,
+} from "./checks.ts";
 import { Store, OPERATOR_SESSION, digest, makeId, utc } from "./db.ts";
 import { MeldrailError, ensure } from "./errors.ts";
+import {
+  getTaskNextContext,
+  planShow,
+  planStepAdd,
+  planStepList,
+  planSubmit,
+  researchAdd,
+  researchSubmit,
+  reviewFindingResolve,
+  type PlanSubmitResult,
+  type ResearchSubmitResult,
+  type TaskNextContext,
+} from "./feature_workflow.ts";
+import { checkedRepository } from "./git.ts";
 import type {
   AcceptanceCheckRow,
   AgentRow,
   AssignmentRow,
+  CheckRunRow,
   ContractDraftCheckRow,
   ContractDraftReqRow,
   ContractDraftRow,
   ContractRow,
+  DeliveryRecordRow,
   EventRow,
+  FindingResolutionRow,
   InboxRow,
   Page,
+  PlanDraftRow,
   ProjectRow,
   RequirementRow,
+  ResearchDraftRow,
+  ReviewDraftFindingRow,
+  ReviewRow,
   SessionRow,
+  SnapshotRow,
   TaskRow,
 } from "./model.ts";
+import {
+  checkList,
+  checkShow,
+  deliverTask,
+  evidenceShow,
+  getTaskPatchNextContext,
+  reviewApprove,
+  reviewFindingAdd,
+  reviewReject,
+  reviewShow,
+  workSubmit,
+  type DeliverTaskResult,
+  type ReviewSubmitResult,
+  type WorkSubmitResult,
+} from "./patch_workflow.ts";
+import {
+  backupStore,
+  doctorDetailed,
+  restoreStore,
+  type BackupResult,
+  type DoctorDetailedResult,
+  type RestoreResult,
+} from "./recovery.ts";
 import {
   checkArgv,
   identifier,
@@ -32,73 +79,6 @@ import {
   type Lane,
   type Role,
 } from "./validation.ts";
-
-function git(path: string, ...args: string[]): string {
-  try {
-    return execFileSync("git", ["-C", path, ...args], {
-      encoding: "utf8",
-      timeout: 8000,
-      maxBuffer: 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
-  } catch {
-    throw new MeldrailError(
-      "GIT_ERROR",
-      "Git command failed; verify repository and permissions",
-      8,
-    );
-  }
-}
-
-function safeRealpath(target: string, label: string): string {
-  try {
-    return realpathSync(target);
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String((error as { code?: unknown }).code)
-        : "";
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      throw new MeldrailError("NOT_FOUND", `${label} does not exist`, 3);
-    }
-    throw new MeldrailError(
-      "GIT_ERROR",
-      `${label} is not accessible; verify permissions`,
-      8,
-    );
-  }
-}
-
-function checkedRepository(inputPath: string): {
-  path: string;
-  gitDir: string;
-  format: string;
-} {
-  const path = safeRealpath(
-    resolve(nonempty(inputPath, "repository path", 2048)),
-    "Repository path",
-  );
-  const toplevel = safeRealpath(
-    git(path, "rev-parse", "--show-toplevel"),
-    "Git repository root",
-  );
-  if (toplevel !== path) {
-    throw new MeldrailError(
-      "INVALID_INPUT",
-      "Register the Git repository root, not a subdirectory",
-      2,
-    );
-  }
-  const commonDir = safeRealpath(
-    resolve(path, git(path, "rev-parse", "--git-common-dir")),
-    "Git common directory",
-  );
-  const format = git(path, "rev-parse", "--show-object-format");
-  if (format !== "sha1" && format !== "sha256") {
-    throw new MeldrailError("GIT_ERROR", "Unsupported Git object format", 8);
-  }
-  return { path, gitDir: commonDir, format };
-}
 
 function parseNumericCursor(cursor: string | undefined, label: string): number {
   if (cursor === undefined) return 0;
@@ -200,10 +180,39 @@ export class Engine {
     return this.store.integrity();
   }
 
+  doctorDetailed(): DoctorDetailedResult {
+    return doctorDetailed(this.store);
+  }
+
+  backup(outDir?: string): BackupResult {
+    return backupStore(this.store, outDir);
+  }
+
+  static restore(
+    homeDir: string,
+    backupDir: string,
+    force = false,
+  ): RestoreResult {
+    return restoreStore(homeDir, backupDir, force);
+  }
+
   private touchSession(sessionId: string): void {
     this.store.db
       .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
       .run(utc(), sessionId);
+  }
+
+  private discardJudgeDraftFindings(
+    taskId: string,
+    sessionId: string,
+    roleName: string,
+  ): void {
+    if (roleName !== "judge") return;
+    this.store.db
+      .query(
+        "UPDATE review_draft_findings SET status='discarded' WHERE task_id=? AND reviewer_session_id=? AND status='open'",
+      )
+      .run(taskId, sessionId);
   }
 
   private expireStaleForSession(taskId: string, sessionId: string): void {
@@ -220,6 +229,7 @@ export class Engine {
           "UPDATE assignments SET status='expired',updated_at=? WHERE id=?",
         )
         .run(now, item.id);
+      this.discardJudgeDraftFindings(taskId, item.session_id, item.role);
       this.event(taskId, OPERATOR_SESSION, "assignment.expired", {
         assignmentId: item.id,
       });
@@ -424,6 +434,7 @@ export class Engine {
           "UPDATE assignments SET status='released',updated_at=? WHERE id=?",
         )
         .run(stamp, item.id);
+      this.discardJudgeDraftFindings(item.task_id, item.session_id, item.role);
       this.store.db
         .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
         .run(stamp, item.task_id);
@@ -626,6 +637,8 @@ export class Engine {
     task: string;
     session: string;
     waiveResearchReason?: string;
+    revise?: boolean;
+    expectedVersion?: number;
   }): ContractDraftRow {
     const taskId = identifier(input.task, "task");
     const sessionId = identifier(input.session, "session");
@@ -633,16 +646,51 @@ export class Engine {
       input.waiveResearchReason === undefined
         ? null
         : nonempty(input.waiveResearchReason, "waive-research reason", 500);
+    const revise = input.revise === true;
+    const expectedTaskVer = revise
+      ? (() => {
+          ensure(
+            input.expectedVersion !== undefined,
+            "USAGE",
+            "--revise requires --if-version",
+            2,
+          );
+          return nonnegativeInteger(input.expectedVersion, "if-version");
+        })()
+      : undefined;
+
     return this.store.write(() => {
-      const session = this.requireContractEditor(taskId, sessionId);
       const task = this.task(taskId);
-      ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
-      ensure(
-        task.stage === "draft",
-        "WRONG_STAGE",
-        `Cannot start contract draft in stage ${task.stage}`,
-        4,
-      );
+      let session: SessionRow;
+      if (revise) {
+        session = this.session(sessionId);
+        if (session.id !== OPERATOR_SESSION) {
+          this.requireActiveAssignment(taskId, session.id, "orchestrator");
+        }
+        this.expectedVersion(task, expectedTaskVer!);
+        ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+        ensure(
+          !TERMINAL_TASK_STAGES.has(task.stage),
+          "WRONG_STAGE",
+          `Cannot revise contract in terminal stage ${task.stage}`,
+          4,
+        );
+        ensure(
+          task.stage !== "draft" && task.current_contract_id !== null,
+          "WRONG_STAGE",
+          "Cannot revise contract before initial contract is sealed",
+          4,
+        );
+      } else {
+        session = this.requireContractEditor(taskId, sessionId);
+        ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+        ensure(
+          task.stage === "draft",
+          "WRONG_STAGE",
+          `Cannot start contract draft in stage ${task.stage}`,
+          4,
+        );
+      }
       ensure(
         !this.activeContractDraft(task.id),
         "ALREADY_EXISTS",
@@ -665,11 +713,22 @@ export class Engine {
           stamp,
           stamp,
         );
+      if (revise) {
+        this.store.db
+          .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
+          .run(stamp, task.id);
+      }
       if (session.id !== OPERATOR_SESSION) this.touchSession(session.id);
-      this.event(task.id, session.id, "contract.draft_started", {
-        draftId,
-        researchWaived: waiver !== null,
-      });
+      this.event(
+        task.id,
+        session.id,
+        revise ? "contract.revision_started" : "contract.draft_started",
+        {
+          draftId,
+          revise,
+          researchWaived: waiver !== null,
+        },
+      );
       return this.activeContractDraft(task.id)!;
     });
   }
@@ -932,7 +991,13 @@ export class Engine {
       this.expectedVersion(task, expectedTaskVer);
       ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
       ensure(
-        task.stage === "draft",
+        !TERMINAL_TASK_STAGES.has(task.stage),
+        "WRONG_STAGE",
+        `Cannot seal contract in terminal stage ${task.stage}`,
+        4,
+      );
+      ensure(
+        task.stage === "draft" || task.current_contract_id !== null,
         "WRONG_STAGE",
         `Cannot seal contract in stage ${task.stage}`,
         4,
@@ -1106,9 +1171,33 @@ export class Engine {
           : draft.research_waived === 1
             ? "planning"
             : "researching";
+
+      if (revision >= 2) {
+        this.store.db
+          .query(
+            "UPDATE check_runs SET status='canceled',error_code='CONTRACT_REVISED',summary='Canceled by contract revision',finished_at=? WHERE task_id=? AND status IN ('queued','running')",
+          )
+          .run(stamp, task.id);
+        this.store.db
+          .query(
+            "UPDATE research_drafts SET status='abandoned',version=version+1,updated_at=? WHERE task_id=? AND status='editing'",
+          )
+          .run(stamp, task.id);
+        this.store.db
+          .query(
+            "UPDATE plan_drafts SET status='abandoned',version=version+1,updated_at=? WHERE task_id=? AND status='editing'",
+          )
+          .run(stamp, task.id);
+        this.store.db
+          .query(
+            "UPDATE review_draft_findings SET status='discarded' WHERE task_id=? AND status='open'",
+          )
+          .run(task.id);
+      }
+
       this.store.db
         .query(
-          "UPDATE tasks SET current_contract_id=?,stage=?,version=version+1,updated_at=? WHERE id=?",
+          "UPDATE tasks SET current_contract_id=?,current_plan_id=NULL,current_work_id=NULL,stage=?,version=version+1,updated_at=? WHERE id=?",
         )
         .run(contractId, nextStage, stamp, task.id);
       if (session.id !== OPERATOR_SESSION) this.touchSession(session.id);
@@ -1238,12 +1327,34 @@ export class Engine {
             "UPDATE assignments SET status='released',updated_at=? WHERE id=?",
           )
           .run(stamp, item.id);
+        this.discardJudgeDraftFindings(task.id, item.session_id, item.role);
         this.event(task.id, OPERATOR_SESSION, "assignment.released", {
           assignmentId: item.id,
           role: item.role,
           reason: "task canceled",
         });
       }
+      this.store.db
+        .query(
+          "UPDATE check_runs SET status='canceled',error_code='TASK_CANCELED',summary='Task canceled',finished_at=? WHERE task_id=? AND status IN ('queued','running')",
+        )
+        .run(stamp, task.id);
+      for (const table of [
+        "contract_drafts",
+        "research_drafts",
+        "plan_drafts",
+      ] as const) {
+        this.store.db
+          .query(
+            `UPDATE ${table} SET status='abandoned',version=version+1,updated_at=? WHERE task_id=? AND status='editing'`,
+          )
+          .run(stamp, task.id);
+      }
+      this.store.db
+        .query(
+          "UPDATE review_draft_findings SET status='discarded' WHERE task_id=? AND status='open'",
+        )
+        .run(task.id);
       this.store.db
         .query(
           "UPDATE tasks SET stage='canceled',version=version+1,updated_at=? WHERE id=?",
@@ -1281,6 +1392,7 @@ export class Engine {
     this.store.db
       .query("UPDATE assignments SET status='expired',updated_at=? WHERE id=?")
       .run(utc(), old.id);
+    this.discardJudgeDraftFindings(taskId, old.session_id, old.role);
     this.event(taskId, OPERATOR_SESSION, "assignment.expired", {
       assignmentId: old.id,
     });
@@ -1398,6 +1510,7 @@ export class Engine {
             "UPDATE assignments SET status='expired',updated_at=? WHERE id=?",
           )
           .run(utc(), item.id);
+        this.discardJudgeDraftFindings(task.id, item.session_id, item.role);
         this.event(task.id, OPERATOR_SESSION, "assignment.expired", {
           assignmentId: item.id,
         });
@@ -1459,6 +1572,7 @@ export class Engine {
           "UPDATE assignments SET status='released',updated_at=? WHERE id=?",
         )
         .run(stamp, item.id);
+      this.discardJudgeDraftFindings(task.id, item.session_id, item.role);
       this.store.db
         .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
         .run(stamp, task.id);
@@ -1497,6 +1611,7 @@ export class Engine {
           "UPDATE assignments SET status='revoked',updated_at=? WHERE id=?",
         )
         .run(stamp, item.id);
+      this.discardJudgeDraftFindings(task.id, item.session_id, item.role);
       this.store.db
         .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
         .run(stamp, task.id);
@@ -1576,6 +1691,32 @@ export class Engine {
     const task = this.task(taskId);
     const assignment = this.requireActiveAssignment(taskId, sessionId, r);
     return { task, assignment };
+  }
+
+  nextForCaller(
+    taskId: string,
+    sessionId: string,
+    expectedRole?: string,
+  ): { task: TaskRow; role: Role | "operator"; sessionId: string } {
+    const cleanSid = identifier(sessionId, "session");
+    if (cleanSid === OPERATOR_SESSION) {
+      const task = this.task(taskId);
+      if (expectedRole === undefined) {
+        return { task, role: "operator", sessionId: OPERATOR_SESSION };
+      }
+      const assignment = this.requireActiveAssignment(
+        taskId,
+        cleanSid,
+        role(expectedRole),
+      );
+      return { task, role: assignment.role, sessionId: assignment.session_id };
+    }
+    const res = this.next(taskId, cleanSid, expectedRole);
+    return {
+      task: res.task,
+      role: res.assignment.role,
+      sessionId: res.assignment.session_id,
+    };
   }
 
   send(input: {
@@ -1741,5 +1882,249 @@ export class Engine {
       items,
       nextCursor: hasMore && last ? String(last.seq) : null,
     };
+  }
+
+  // Helper seams for workflow modules (M2/M3).
+  requireAssignment(
+    taskId: string,
+    sessionId: string,
+    expectedRole?: Role,
+  ): AssignmentRow {
+    return this.requireActiveAssignment(taskId, sessionId, expectedRole);
+  }
+
+  recordEvent(
+    taskId: string | null,
+    actorSessionId: string,
+    eventType: string,
+    payload: object,
+  ): void {
+    this.event(taskId, actorSessionId, eventType, payload);
+  }
+
+  assertTaskVersion(task: TaskRow, expected: number): void {
+    this.expectedVersion(task, expected);
+  }
+
+  // Patch-lane workflow methods (M1).
+  workSubmit(input: {
+    task: string;
+    summary: string;
+    expectedVersion: number;
+    session: string;
+    worktree?: string;
+    key?: string;
+  }): WorkSubmitResult {
+    return workSubmit(this.store, input);
+  }
+
+  checkList(input: {
+    task: string;
+    workId?: string;
+  }): Array<{ check: AcceptanceCheckRow; latestRun: CheckRunRow | null }> {
+    return checkList(this.store, {
+      taskId: input.task,
+      ...(input.workId === undefined ? {} : { workId: input.workId }),
+    });
+  }
+
+  async checkRun(input: {
+    task: string;
+    checkKey?: string;
+    all?: boolean;
+    session: string;
+  }): Promise<
+    | {
+        mode: "single";
+        check: AcceptanceCheckRow;
+        run: CheckRunRow;
+        task: TaskRow;
+      }
+    | {
+        mode: "all";
+        total: number;
+        passed: number;
+        failed: number;
+        task: TaskRow;
+        runs: CheckRunRow[];
+      }
+  > {
+    if (input.all) {
+      const res = await runAllChecks(this.store, {
+        taskId: input.task,
+        sessionId: input.session,
+      });
+      return { mode: "all", ...res };
+    }
+    ensure(
+      input.checkKey !== undefined,
+      "USAGE",
+      "Pass --check KEY or --all",
+      2,
+    );
+    const res = await runSingleCheck(this.store, {
+      taskId: input.task,
+      checkKey: input.checkKey,
+      sessionId: input.session,
+    });
+    return { mode: "single", ...res };
+  }
+
+  checkShow(runId: string): { run: CheckRunRow; check: AcceptanceCheckRow } {
+    return checkShow(this.store, runId);
+  }
+
+  checkRecover(taskId?: string): number {
+    return recoverStaleCheckRuns(this.store, taskId);
+  }
+
+  evidenceShow(sha256: string, maxLines = 40) {
+    return evidenceShow(this.store, sha256, maxLines);
+  }
+
+  reviewShow(input: { artifactId: string; sessionId?: string }) {
+    return reviewShow(this.store, input);
+  }
+
+  reviewFindingAdd(input: {
+    artifactId: string;
+    severity: string;
+    text: string;
+    reqKey?: string;
+    session: string;
+  }): ReviewDraftFindingRow {
+    return reviewFindingAdd(this.store, input);
+  }
+
+  reviewApprove(input: {
+    artifactId: string;
+    note: string;
+    expectedVersion: number;
+    session: string;
+    key?: string;
+  }): ReviewSubmitResult {
+    return reviewApprove(this.store, input);
+  }
+
+  reviewReject(input: {
+    artifactId: string;
+    note: string;
+    expectedVersion: number;
+    session: string;
+    key?: string;
+  }): ReviewSubmitResult {
+    return reviewReject(this.store, input);
+  }
+
+  deliverTask(input: {
+    task: string;
+    kind: string;
+    ref: string;
+    note: string;
+    expectedVersion: number;
+    session?: string;
+    key?: string;
+  }): DeliverTaskResult {
+    return deliverTask(this.store, input);
+  }
+
+  taskPatchNextContext(task: TaskRow) {
+    return getTaskPatchNextContext(this.store, task);
+  }
+
+  // Feature-lane workflow methods (M2).
+  researchAdd(input: {
+    task: string;
+    key: string;
+    source: string;
+    text: string;
+    reqKey?: string;
+    expectedDraftVersion?: number;
+    session: string;
+  }): ResearchDraftRow {
+    return researchAdd(this.store, input);
+  }
+
+  researchSubmit(input: {
+    task: string;
+    summary: string;
+    expectedVersion: number;
+    expectedDraftVersion?: number;
+    session: string;
+    key?: string;
+  }): ResearchSubmitResult {
+    return researchSubmit(this.store, input);
+  }
+
+  planStepAdd(input: {
+    task: string;
+    key: string;
+    title: string;
+    text: string;
+    reqKeys: string[];
+    expectedDraftVersion?: number;
+    session: string;
+  }): PlanDraftRow {
+    return planStepAdd(this.store, input);
+  }
+
+  planStepList(
+    taskId: string,
+  ): Array<{ key: string; order: number; title: string; reqKeys: string[] }> {
+    return planStepList(this.store, taskId);
+  }
+
+  planSubmit(input: {
+    task: string;
+    summary: string;
+    expectedVersion: number;
+    expectedDraftVersion?: number;
+    session: string;
+    key?: string;
+  }): PlanSubmitResult {
+    return planSubmit(this.store, input);
+  }
+
+  planShow(input: { id: string; stepKey?: string }) {
+    return planShow(this.store, input);
+  }
+
+  reviewFindingResolve(input: {
+    findingId: string;
+    artifactId: string;
+    resolution: string;
+    text: string;
+    session: string;
+  }): FindingResolutionRow {
+    return reviewFindingResolve(this.store, input);
+  }
+
+  taskNextContext(task: TaskRow): TaskNextContext {
+    return getTaskNextContext(this.store, task);
+  }
+
+  snapshot(snapshotId: string): SnapshotRow {
+    const id = identifier(snapshotId, "snapshot");
+    const row = this.store.db
+      .query<SnapshotRow, [string]>("SELECT * FROM snapshots WHERE id=?")
+      .get(id);
+    ensure(row, "NOT_FOUND", `Snapshot ${id} not found`, 3);
+    return row;
+  }
+
+  latestReview(artifactId: string): ReviewRow | null {
+    return this.store.db
+      .query<ReviewRow, [string]>(
+        "SELECT * FROM reviews WHERE artifact_id=? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(identifier(artifactId, "artifact"));
+  }
+
+  latestDelivery(taskId: string): DeliveryRecordRow | null {
+    return this.store.db
+      .query<DeliveryRecordRow, [string]>(
+        "SELECT * FROM delivery_records WHERE task_id=? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(identifier(taskId, "task"));
   }
 }

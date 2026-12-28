@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
-import { Store } from "./db.ts";
+import { Store, homePath } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { MeldrailError, classify } from "./errors.ts";
 import { SCHEMA_VERSION } from "./migrations.ts";
-import { nonnegativeInteger, preview } from "./validation.ts";
+import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
 
 function sanitizeMultiline(value: string): string {
   return Array.from(value, (char) => {
@@ -19,6 +19,7 @@ function sanitizeMultiline(value: string): string {
 const HELP = `meldrail v0.1 — compact CLI-first agent collaboration
   meldrail init [--home PATH]
   meldrail migrate [--home PATH]
+  meldrail backup [--out DIR] | restore DIR [--force]
   meldrail doctor | version
   meldrail project add PATH --name NAME
   meldrail project list [--limit N] [--cursor C] | project show ID
@@ -32,19 +33,34 @@ const HELP = `meldrail v0.1 — compact CLI-first agent collaboration
   meldrail task revoke ID --role ROLE --if-version N --reason TEXT
   meldrail task pause ID --if-version N --reason TEXT | task resume ID --if-version N --reason TEXT
   meldrail task cancel ID --if-version N --reason TEXT
+  meldrail task deliver [ID] --kind handoff|merge|deploy --ref REF --note TEXT --if-version N [--key KEY]
   meldrail task claim ID --role ROLE --session ID
   meldrail task release ID --role ROLE --session ID
   meldrail task heartbeat ID --session ID [--role ROLE]
   meldrail task next ID --session ID [--role ROLE]
   meldrail task timeline ID [--limit N] [--cursor C]
-  meldrail contract start ID [--session ID] [--waive-research REASON]
+  meldrail contract start ID [--revise --if-version N] [--session ID] [--waive-research REASON]
   meldrail contract show ID
-  meldrail contract req add ID --key K --title T --text D [--optional] [--if-draft-version N] [--session ID]
+  meldrail contract req add ID --key K --title T (--text D | --text-file F) [--optional] [--if-draft-version N] [--session ID]
   meldrail contract req remove ID --key K [--if-draft-version N] [--session ID]
   meldrail contract check add ID --key K --title T --reqs K1,K2 [--cwd REL] [--timeout SEC] [--optional] [--if-draft-version N] [--session ID] -- ARGV...
   meldrail contract check remove ID --key K [--if-draft-version N] [--session ID]
   meldrail contract seal ID --if-draft-version N --if-version M [--session ID]
-  meldrail message send --to SESSION --text TEXT --session ID [--task ID] [--key KEY]
+  meldrail research add [TASK] --key K --source S (--text D | --text-file F) [--req R] [--if-draft-version N] [--session ID]
+  meldrail research submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]
+  meldrail plan step add [TASK] --key K --title T (--text D | --text-file F) [--reqs K1,K2] [--if-draft-version N] [--session ID]
+  meldrail plan step list [TASK] | plan show ID [--step KEY]
+  meldrail plan submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]
+  meldrail work submit [TASK] --summary S --if-version N --session ID [--worktree PATH] [--key KEY]
+  meldrail check list [TASK] [--work ID] | check show CR-... | check recover [TASK]
+  meldrail check run [TASK] (--check KEY | --all) [--session ID]
+  meldrail evidence show SHA256 [--lines N]
+  meldrail review show ID [--session ID]
+  meldrail review finding add ID --severity S (--text D | --text-file F) [--req R] --session ID
+  meldrail review finding resolve --finding F-... --artifact ID --resolution R (--text D | --text-file F) [--session ID]
+  meldrail review approve ID --note N --if-version N --session ID [--key KEY]
+  meldrail review reject ID --note N --if-version N --session ID [--key KEY]
+  meldrail message send --to SESSION (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]
   meldrail inbox --session ID [--limit N] [--cursor C]
   meldrail inbox show MESSAGE --session ID
   meldrail inbox ack MESSAGE --session ID
@@ -73,13 +89,30 @@ const ALLOWED = new Set([
   "timeout",
   "task",
   "text",
+  "text-file",
   "key",
   "limit",
   "cursor",
   "reason",
+  "summary",
+  "worktree",
+  "work",
+  "check",
+  "lines",
+  "severity",
+  "req",
+  "note",
+  "kind",
+  "ref",
+  "source",
+  "step",
+  "finding",
+  "artifact",
+  "resolution",
+  "out",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["optional"]);
+const BOOLEAN_FLAGS = new Set(["optional", "all", "revise", "force"]);
 
 type Parsed = {
   words: string[];
@@ -231,14 +264,57 @@ export function dispatch(args: string[], envHome?: string): string {
       store.close();
     }
   }
+  if (group === "restore") {
+    verifyFlags(p, ["force"], 2);
+    const res = Engine.restore(
+      homePath(home),
+      p.words[1]!,
+      p.bools.has("force"),
+    );
+    return `OK restored=${res.home} schema=${res.schema} objects=${res.objectCount}`;
+  }
 
   const store = new Store(home === undefined ? {} : { home });
   const engine = new Engine(store);
   try {
+    if (group === "backup" && !action) {
+      verifyFlags(p, ["out"], 1);
+      const res = engine.backup(p.flags.get("out"));
+      return `OK backup=${res.dir} schema=${res.schema} objects=${res.objectCount}`;
+    }
     if (group === "doctor" && !action) {
       verifyFlags(p, [], 1);
-      const result = engine.doctor();
-      return `OK schema=${result.schema} integrity=${result.integrity} fks=${result.foreignKeyErrors}`;
+      const d = engine.doctorDetailed();
+      if (d.integrity !== "ok" || d.foreignKeyErrors > 0) {
+        throw new MeldrailError(
+          "SCHEMA_MISMATCH",
+          `schema=${d.schema} integrity=${d.integrity} fks=${d.foreignKeyErrors}`,
+          9,
+        );
+      }
+      if (d.objectsMissingOrCorrupt > 0) {
+        throw new MeldrailError(
+          "IO_FAILURE",
+          `objects=${d.objectsValid}/${d.objectsTotal} missing_or_corrupt=${d.objectsMissingOrCorrupt}`,
+          8,
+        );
+      }
+      if (d.reposInvalid > 0) {
+        throw new MeldrailError(
+          "GIT_ERROR",
+          `repos=${d.reposValid}/${d.reposTotal} invalid=${d.reposInvalid}`,
+          8,
+        );
+      }
+      const permsLabel = d.permsOk ? "ok" : "warn";
+      const line1 = `OK schema=${d.schema} integrity=${d.integrity} fks=${d.foreignKeyErrors} objects=${d.objectsValid}/${d.objectsTotal} repos=${d.reposValid}/${d.reposTotal} perms=${permsLabel} stale_runs=${d.staleRuns}`;
+      if (!d.permsOk || d.staleRuns > 0) {
+        const issues: string[] = [];
+        if (!d.permsOk) issues.push(`perms=${d.permIssues.join(",")}`);
+        if (d.staleRuns > 0) issues.push(`stale_runs=${d.staleRuns}`);
+        return `${line1}\nWARN ${preview(issues.join(" "), 160)}\nNEXT meldrail check recover`;
+      }
+      return line1;
     }
 
     if (group === "project") {
@@ -417,6 +493,27 @@ export function dispatch(args: string[], envHome?: string): string {
         });
         return `OK task=${r.id} state=${r.stage} version=${r.version}`;
       }
+      if (action === "deliver") {
+        verifyFlags(
+          p,
+          ["task", "kind", "ref", "note", "if-version", "key", "session"],
+          [2, 3],
+        );
+        const key = p.flags.get("key");
+        const r = engine.deliverTask({
+          task: chooseTask(p.words, p.flags),
+          kind: get(p.flags, "kind"),
+          ref: get(p.flags, "ref"),
+          note: get(p.flags, "note"),
+          expectedVersion: nonnegativeInteger(
+            get(p.flags, "if-version"),
+            "if-version",
+          ),
+          session: actorSession(p.flags),
+          ...(key === undefined ? {} : { key }),
+        });
+        return r.outputText;
+      }
       if (action === "claim") {
         verifyFlags(p, ["task", "role", "session"], [2, 3]);
         const r = engine.claim({
@@ -446,22 +543,128 @@ export function dispatch(args: string[], envHome?: string): string {
       }
       if (action === "next") {
         verifyFlags(p, ["task", "session", "role"], [2, 3]);
-        const r = engine.next(
+        const r = engine.nextForCaller(
           chooseTask(p.words, p.flags),
           sid(p.flags),
           p.flags.get("role"),
         );
-        const head = `TASK ${r.task.id} stage=${r.task.stage} lane=${r.task.lane} role=${r.assignment.role} version=${r.task.version}`;
+        const ctx = engine.taskNextContext(r.task);
+        const head = `TASK ${r.task.id} stage=${r.task.stage} lane=${r.task.lane} role=${r.role} version=${r.task.version}`;
+        if (r.task.stage === "delivered" || r.task.stage === "canceled") {
+          return `${head}\nDONE task is ${r.task.stage}`;
+        }
         if (r.task.paused === 1) {
+          if (r.role === "operator") {
+            return `${head}\nWAIT task is paused\nNEXT meldrail task resume ${r.task.id} --if-version ${r.task.version} --reason "..."`;
+          }
           return `${head}\nWAIT task is paused by operator\nDO wait for 'task resume'`;
         }
+        if (r.task.stage !== "draft" && ctx.activeContractDraft !== null) {
+          const d = ctx.activeContractDraft;
+          if (
+            r.role === "orchestrator" ||
+            r.role === "planner" ||
+            r.role === "operator"
+          ) {
+            return `${head}\nDRAFT contract=${d.id} version=${d.version} status=editing\nDO finish contract revision and seal\nNEXT meldrail contract seal ${r.task.id} --if-draft-version ${d.version} --if-version ${r.task.version} --session ${r.sessionId}`;
+          }
+          return `${head}\nDRAFT contract=${d.id} version=${d.version} status=editing\nWAIT for contract revision draft to be sealed`;
+        }
         if (r.task.stage === "draft") {
-          return `${head}\nDO start/edit contract draft, add reqs and checks, then seal\nNEXT meldrail contract show ${r.task.id}`;
+          if (
+            r.role === "orchestrator" ||
+            r.role === "planner" ||
+            r.role === "operator"
+          ) {
+            return `${head}\nDO start/edit contract draft, add reqs and checks, then seal\nNEXT meldrail contract show ${r.task.id}`;
+          }
+          return `${head}\nWAIT for sealed contract before work begins`;
+        }
+        if (r.task.stage === "researching") {
+          if (r.role === "explorer" || r.role === "operator") {
+            return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"} draft=${ctx.activeResearchDraft?.id ?? "none"}\nDO gather findings with 'research add' and submit\nNEXT meldrail research submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+          }
+          return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT for explorer research submission`;
+        }
+        if (r.task.stage === "planning") {
+          if (r.role === "planner" || r.role === "operator") {
+            const line2 = `CONTRACT ${r.task.current_contract_id ?? "-"} research=${ctx.latestResearch?.id ?? "waived"} draft=${ctx.activePlanDraft?.id ?? "none"}`;
+            const line3 = ctx.latestRejectPlanReview
+              ? `FIX review=${ctx.latestRejectPlanReview.id} findings=${
+                  ctx.unresolvedPlanFindings
+                    .slice(0, 3)
+                    .map((f) => f.id)
+                    .join(",") || "-"
+                }`
+              : "DO add plan steps covering all mandatory reqs, then submit";
+            return `${head}\n${line2}\n${line3}\nNEXT meldrail plan submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+          }
+          return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT for planner plan submission`;
+        }
+        if (r.task.stage === "plan_review") {
+          const planId = ctx.latestPlan?.id ?? "-";
+          if (r.role === "judge" || r.role === "operator") {
+            return `${head}\nREAD plan=${planId} contract=${r.task.current_contract_id ?? "-"}\nDO review plan and approve or reject\nNEXT meldrail review show ${planId} --session ${r.sessionId}`;
+          }
+          return `${head}\nREAD plan=${planId}\nWAIT for judge plan review`;
         }
         if (r.task.stage === "building") {
-          return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT work submit and check runner are the next slice (not yet implemented)\nDO use message send and inbox for coordination`;
+          if (r.role === "builder" || r.role === "operator") {
+            const line2 = `READ contract=${r.task.current_contract_id ?? "-"} plan=${r.task.current_plan_id ?? "-"}`;
+            if (ctx.failedRun) {
+              const suffix =
+                ctx.unresolvedWorkFindings.length > 0
+                  ? ` findings=${ctx.unresolvedWorkFindings
+                      .slice(0, 3)
+                      .map((f) => f.id)
+                      .join(",")}`
+                  : "";
+              return `${head}\n${line2}\nFIX check ${ctx.failedRun.check_key} (${ctx.failedRun.id}) status=${ctx.failedRun.status}${suffix}\nNEXT meldrail work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+            }
+            if (ctx.latestRejectWorkReview) {
+              const fids =
+                ctx.unresolvedWorkFindings
+                  .slice(0, 3)
+                  .map((f) => f.id)
+                  .join(",") || "-";
+              return `${head}\n${line2}\nFIX review=${ctx.latestRejectWorkReview.id} findings=${fids}\nNEXT meldrail work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+            }
+            return `${head}\n${line2}\nDO implement changes, commit clean tree, and submit work\nNEXT meldrail work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+          }
+          return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT for builder work submission`;
         }
-        return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT downstream ${r.task.stage} slice is not yet implemented\nDO use message send and inbox for coordination`;
+        if (r.task.stage === "verifying") {
+          const pending =
+            ctx.pendingChecks
+              .slice(0, 4)
+              .map((c) => `${c.check_key}:${c.status}`)
+              .join(",") || "-";
+          if (
+            r.role === "builder" ||
+            r.role === "judge" ||
+            r.role === "orchestrator" ||
+            r.role === "operator"
+          ) {
+            if (ctx.staleRuns > 0) {
+              return `${head}\nCHECK stale_runs=${ctx.staleRuns} pending=${pending}\nNEXT meldrail check recover ${r.task.id}`;
+            }
+            return `${head}\nCHECK mandatory=${ctx.mandatoryPassed}/${ctx.mandatoryTotal} pending=${pending}\nNEXT meldrail check run ${r.task.id} --all --session ${r.sessionId}`;
+          }
+          return `${head}\nCHECK mandatory=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nWAIT for verification checks`;
+        }
+        if (r.task.stage === "work_review") {
+          if (r.role === "judge" || r.role === "operator") {
+            return `${head}\nREAD work=${r.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nDO review work and approve or reject\nNEXT meldrail review show ${r.task.current_work_id ?? ""} --session ${r.sessionId}`;
+          }
+          return `${head}\nREAD work=${r.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nWAIT for judge work review`;
+        }
+        if (r.task.stage === "verified") {
+          if (r.role === "operator") {
+            return `${head}\nDO deliver verified work=${r.task.current_work_id ?? "-"}\nNEXT meldrail task deliver ${r.task.id} --kind handoff --ref ... --note "..." --if-version ${r.task.version}`;
+          }
+          return `${head}\nWAIT for operator 'task deliver ${r.task.id} --kind handoff --ref ... --note ... --if-version ${r.task.version}'`;
+        }
+        return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT stage ${r.task.stage} workflow`;
       }
       if (action === "timeline") {
         verifyFlags(p, ["task", "limit", "cursor"], [2, 3]);
@@ -484,12 +687,32 @@ export function dispatch(args: string[], envHome?: string): string {
 
     if (group === "contract") {
       if (action === "start") {
-        verifyFlags(p, ["task", "session", "waive-research"], [2, 3]);
+        verifyFlags(
+          p,
+          ["task", "session", "waive-research", "revise", "if-version"],
+          [2, 3],
+        );
+        const revise = p.bools.has("revise");
+        if (revise && !p.flags.has("if-version")) {
+          throw new MeldrailError("USAGE", "--revise requires --if-version", 2);
+        }
+        if (!revise && p.flags.has("if-version")) {
+          throw new MeldrailError("USAGE", "--if-version requires --revise", 2);
+        }
         const waive = p.flags.get("waive-research");
         const r = engine.startContractDraft({
           task: chooseTask(p.words, p.flags),
           session: actorSession(p.flags),
           ...(waive === undefined ? {} : { waiveResearchReason: waive }),
+          ...(revise
+            ? {
+                revise: true,
+                expectedVersion: nonnegativeInteger(
+                  get(p.flags, "if-version"),
+                  "if-version",
+                ),
+              }
+            : {}),
         });
         return `OK draft=${r.id} version=${r.version} status=${r.status}`;
       }
@@ -546,18 +769,25 @@ export function dispatch(args: string[], envHome?: string): string {
             "key",
             "title",
             "text",
+            "text-file",
             "optional",
             "if-draft-version",
           ],
           [3, 4],
         );
         usage(taskArg !== undefined, "Missing task ID");
+        const detail = resolveTextInput(
+          p.flags.get("text"),
+          p.flags.get("text-file"),
+          "requirement detail",
+          4000,
+        );
         const r = engine.addContractRequirement({
           task: taskArg,
           session: actorSession(p.flags),
           key: get(p.flags, "key"),
           title: get(p.flags, "title"),
-          detail: get(p.flags, "text"),
+          detail,
           mandatory: !p.bools.has("optional"),
           ...(p.flags.has("if-draft-version")
             ? {
@@ -659,14 +889,393 @@ export function dispatch(args: string[], envHome?: string): string {
       }
     }
 
+    if (group === "research") {
+      if (action === "add") {
+        verifyFlags(
+          p,
+          [
+            "task",
+            "key",
+            "source",
+            "text",
+            "text-file",
+            "req",
+            "if-draft-version",
+            "session",
+          ],
+          [2, 3],
+        );
+        const text = resolveTextInput(
+          p.flags.get("text"),
+          p.flags.get("text-file"),
+          "research summary",
+          4000,
+        );
+        const reqKey = p.flags.get("req");
+        const r = engine.researchAdd({
+          task: chooseTask(p.words, p.flags),
+          key: get(p.flags, "key"),
+          source: get(p.flags, "source"),
+          text,
+          ...(reqKey === undefined ? {} : { reqKey }),
+          ...(p.flags.has("if-draft-version")
+            ? {
+                expectedDraftVersion: nonnegativeInteger(
+                  get(p.flags, "if-draft-version"),
+                  "if-draft-version",
+                ),
+              }
+            : {}),
+          session: actorSession(p.flags),
+        });
+        return `OK draft=${r.id} version=${r.version}`;
+      }
+      if (action === "submit") {
+        verifyFlags(
+          p,
+          [
+            "task",
+            "summary",
+            "if-version",
+            "if-draft-version",
+            "session",
+            "key",
+          ],
+          [2, 3],
+        );
+        const key = p.flags.get("key");
+        const r = engine.researchSubmit({
+          task: chooseTask(p.words, p.flags),
+          summary: get(p.flags, "summary"),
+          expectedVersion: nonnegativeInteger(
+            get(p.flags, "if-version"),
+            "if-version",
+          ),
+          ...(p.flags.has("if-draft-version")
+            ? {
+                expectedDraftVersion: nonnegativeInteger(
+                  get(p.flags, "if-draft-version"),
+                  "if-draft-version",
+                ),
+              }
+            : {}),
+          session: actorSession(p.flags),
+          ...(key === undefined ? {} : { key }),
+        });
+        return r.outputText;
+      }
+    }
+
+    if (group === "plan") {
+      if (action === "submit") {
+        verifyFlags(
+          p,
+          [
+            "task",
+            "summary",
+            "if-version",
+            "if-draft-version",
+            "session",
+            "key",
+          ],
+          [2, 3],
+        );
+        const key = p.flags.get("key");
+        const r = engine.planSubmit({
+          task: chooseTask(p.words, p.flags),
+          summary: get(p.flags, "summary"),
+          expectedVersion: nonnegativeInteger(
+            get(p.flags, "if-version"),
+            "if-version",
+          ),
+          ...(p.flags.has("if-draft-version")
+            ? {
+                expectedDraftVersion: nonnegativeInteger(
+                  get(p.flags, "if-draft-version"),
+                  "if-draft-version",
+                ),
+              }
+            : {}),
+          session: actorSession(p.flags),
+          ...(key === undefined ? {} : { key }),
+        });
+        return r.outputText;
+      }
+      if (action === "show") {
+        verifyFlags(p, ["step"], 3);
+        const stepKey = p.flags.get("step");
+        const r = engine.planShow({
+          id: p.words[2]!,
+          ...(stepKey === undefined ? {} : { stepKey }),
+        });
+        if (r.selectedStep) {
+          return [
+            `PLAN ${r.plan.id} rev=${r.plan.revision} task=${r.plan.task_id} step=${r.selectedStep.key} order=${r.selectedStep.order}`,
+            `TITLE ${preview(r.selectedStep.title, 120)}`,
+            `REQS ${r.selectedStep.reqKeys.join(",") || "-"}`,
+            `DETAIL ${preview(r.selectedStep.detail, 240)}`,
+          ].join("\n");
+        }
+        return [
+          `PLAN ${r.plan.id} rev=${r.plan.revision} task=${r.plan.task_id} contract=${r.plan.contract_id}`,
+          `STEPS ${r.steps.length} REQS ${r.coveredReqs.join(",") || "-"}`,
+          `SUMMARY ${preview(r.plan.summary, 140)}`,
+        ].join("\n");
+      }
+      if (action === "step") {
+        const sub = p.words[2];
+        const positionalTask = p.words[3];
+        const namedTask = p.flags.get("task");
+        if (positionalTask && namedTask) {
+          throw new MeldrailError(
+            "USAGE",
+            "Provide task ID either as positional or --task, not both",
+            2,
+          );
+        }
+        const taskArg = positionalTask ?? namedTask;
+        if (sub === "add") {
+          verifyFlags(
+            p,
+            [
+              "task",
+              "key",
+              "title",
+              "text",
+              "text-file",
+              "reqs",
+              "if-draft-version",
+              "session",
+            ],
+            [3, 4],
+          );
+          usage(taskArg !== undefined, "Missing task ID");
+          const detail = resolveTextInput(
+            p.flags.get("text"),
+            p.flags.get("text-file"),
+            "plan step detail",
+            4000,
+          );
+          const reqKeys = p.flags.has("reqs")
+            ? get(p.flags, "reqs")
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [];
+          const r = engine.planStepAdd({
+            task: taskArg,
+            key: get(p.flags, "key"),
+            title: get(p.flags, "title"),
+            text: detail,
+            reqKeys,
+            ...(p.flags.has("if-draft-version")
+              ? {
+                  expectedDraftVersion: nonnegativeInteger(
+                    get(p.flags, "if-draft-version"),
+                    "if-draft-version",
+                  ),
+                }
+              : {}),
+            session: actorSession(p.flags),
+          });
+          return `OK draft=${r.id} version=${r.version}`;
+        }
+        if (sub === "list") {
+          verifyFlags(p, ["task"], [3, 4]);
+          usage(taskArg !== undefined, "Missing task ID");
+          const steps = engine.planStepList(taskArg);
+          if (steps.length === 0) return "EMPTY steps";
+          return steps
+            .map(
+              (s) =>
+                `STEP ${s.key} "${preview(s.title, 60)}" reqs=${s.reqKeys.join(",") || "-"}`,
+            )
+            .join("\n");
+        }
+      }
+    }
+
+    if (group === "work" && action === "submit") {
+      verifyFlags(
+        p,
+        ["task", "summary", "if-version", "session", "worktree", "key"],
+        [2, 3],
+      );
+      const worktree = p.flags.get("worktree");
+      const key = p.flags.get("key");
+      const r = engine.workSubmit({
+        task: chooseTask(p.words, p.flags),
+        summary: get(p.flags, "summary"),
+        expectedVersion: nonnegativeInteger(
+          get(p.flags, "if-version"),
+          "if-version",
+        ),
+        session: sid(p.flags),
+        ...(worktree === undefined ? {} : { worktree }),
+        ...(key === undefined ? {} : { key }),
+      });
+      return r.outputText;
+    }
+
+    if (group === "check") {
+      if (action === "list") {
+        verifyFlags(p, ["task", "work"], [2, 3]);
+        const workId = p.flags.get("work");
+        const rows = engine.checkList({
+          task: chooseTask(p.words, p.flags),
+          ...(workId === undefined ? {} : { workId }),
+        });
+        if (rows.length === 0) return "EMPTY checks";
+        return rows
+          .map(
+            ({ check, latestRun }) =>
+              `CHECK ${check.check_key} mandatory=${check.mandatory} status=${latestRun?.status ?? "none"} attempt=${latestRun?.attempt ?? 0} exit=${latestRun?.exit_code ?? "-"} run=${latestRun?.id ?? "-"}`,
+          )
+          .join("\n");
+      }
+      if (action === "show") {
+        verifyFlags(p, [], 3);
+        const { run, check } = engine.checkShow(p.words[2]!);
+        return [
+          `CHECK_RUN ${run.id} key=${check.check_key} status=${run.status} attempt=${run.attempt} exit=${run.exit_code ?? "-"} duration_ms=${run.duration_ms ?? "-"}`,
+          `TASK ${run.task_id} work=${run.work_artifact_id} snapshot=${run.snapshot_id} error=${run.error_code ?? "-"}`,
+          `OBJECTS stdout=${run.stdout_sha256 ? run.stdout_sha256.slice(0, 12) : "-"} stderr=${run.stderr_sha256 ? run.stderr_sha256.slice(0, 12) : "-"}`,
+          `SUMMARY ${preview(run.summary ?? "-", 140)}`,
+        ].join("\n");
+      }
+      if (action === "recover") {
+        verifyFlags(p, ["task"], [2, 3]);
+        const positional = p.words[2];
+        const named = p.flags.get("task");
+        usage(
+          !(positional && named),
+          "Provide task ID either as positional or --task, not both",
+        );
+        const count = engine.checkRecover(positional ?? named);
+        return `OK recovered=${count}`;
+      }
+      if (action === "run") {
+        throw new MeldrailError(
+          "INTERNAL",
+          "Use async CLI entrypoint for 'check run'",
+          9,
+        );
+      }
+    }
+
+    if (group === "evidence" && action === "show") {
+      verifyFlags(p, ["lines"], 3);
+      const maxLines = p.flags.has("lines")
+        ? nonnegativeInteger(get(p.flags, "lines"), "lines", 200)
+        : 40;
+      const res = engine.evidenceShow(p.words[2]!, maxLines);
+      const header = `OBJECT ${res.row.sha256.slice(0, 12)} bytes=${res.row.byte_size} truncated=${res.truncated ? 1 : 0}`;
+      return res.excerpt.length > 0
+        ? `${header}\n${sanitizeMultiline(res.excerpt)}`
+        : header;
+    }
+
+    if (group === "review") {
+      if (action === "show") {
+        verifyFlags(p, ["session"], 3);
+        const sessionId =
+          p.flags.get("session") ?? process.env.MELDRAIL_SESSION;
+        const r = engine.reviewShow({
+          artifactId: p.words[2]!,
+          ...(sessionId === undefined ? {} : { sessionId }),
+        });
+        return [
+          `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
+          `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
+          `OPEN_FINDINGS ${r.openFindings}`,
+          `SUMMARY ${preview(r.artifact.summary, 140)}`,
+        ].join("\n");
+      }
+      if (action === "finding" && p.words[2] === "add") {
+        verifyFlags(p, ["severity", "text", "text-file", "req", "session"], 4);
+        const text = resolveTextInput(
+          p.flags.get("text"),
+          p.flags.get("text-file"),
+          "finding description",
+          4000,
+        );
+        const reqKey = p.flags.get("req");
+        const r = engine.reviewFindingAdd({
+          artifactId: p.words[3]!,
+          severity: get(p.flags, "severity"),
+          text,
+          ...(reqKey === undefined ? {} : { reqKey }),
+          session: sid(p.flags),
+        });
+        return `OK finding=${r.id} artifact=${r.artifact_id} severity=${r.severity}`;
+      }
+      if (action === "finding" && p.words[2] === "resolve") {
+        verifyFlags(
+          p,
+          ["finding", "artifact", "resolution", "text", "text-file", "session"],
+          3,
+        );
+        const text = resolveTextInput(
+          p.flags.get("text"),
+          p.flags.get("text-file"),
+          "resolution explanation",
+          2000,
+        );
+        const r = engine.reviewFindingResolve({
+          findingId: get(p.flags, "finding"),
+          artifactId: get(p.flags, "artifact"),
+          resolution: get(p.flags, "resolution"),
+          text,
+          session: actorSession(p.flags),
+        });
+        return `OK resolved=${r.finding_id} artifact=${r.resolving_artifact_id} resolution=${r.resolution}`;
+      }
+      if (action === "approve") {
+        verifyFlags(p, ["note", "if-version", "session", "key"], 3);
+        const key = p.flags.get("key");
+        const r = engine.reviewApprove({
+          artifactId: p.words[2]!,
+          note: get(p.flags, "note"),
+          expectedVersion: nonnegativeInteger(
+            get(p.flags, "if-version"),
+            "if-version",
+          ),
+          session: sid(p.flags),
+          ...(key === undefined ? {} : { key }),
+        });
+        return r.outputText;
+      }
+      if (action === "reject") {
+        verifyFlags(p, ["note", "if-version", "session", "key"], 3);
+        const key = p.flags.get("key");
+        const r = engine.reviewReject({
+          artifactId: p.words[2]!,
+          note: get(p.flags, "note"),
+          expectedVersion: nonnegativeInteger(
+            get(p.flags, "if-version"),
+            "if-version",
+          ),
+          session: sid(p.flags),
+          ...(key === undefined ? {} : { key }),
+        });
+        return r.outputText;
+      }
+    }
+
     if (group === "message" && action === "send") {
-      verifyFlags(p, ["to", "text", "task", "key", "session"], 2);
+      verifyFlags(p, ["to", "text", "text-file", "task", "key", "session"], 2);
       const task = p.flags.get("task");
       const key = p.flags.get("key");
+      const body = resolveTextInput(
+        p.flags.get("text"),
+        p.flags.get("text-file"),
+        "message text",
+        16000,
+      );
       const r = engine.send({
         from: sid(p.flags),
         to: get(p.flags, "to"),
-        body: get(p.flags, "text"),
+        body,
         ...(task === undefined ? {} : { task }),
         ...(key === undefined ? {} : { key }),
       });
@@ -706,9 +1315,56 @@ export function dispatch(args: string[], envHome?: string): string {
   }
 }
 
+export async function dispatchAsync(
+  args: string[],
+  envHome?: string,
+): Promise<string> {
+  const p = parseCliArgs(args);
+  const [group, action] = p.words;
+  if (group === "check" && action === "run") {
+    verifyFlags(p, ["task", "check", "all", "session"], [2, 3]);
+    const hasCheck = p.flags.has("check");
+    const hasAll = p.bools.has("all");
+    usage(
+      (hasCheck ? 1 : 0) + (hasAll ? 1 : 0) === 1,
+      "Pass either --check KEY or --all",
+    );
+    const home = envHome ?? p.flags.get("home");
+    const store = new Store(home === undefined ? {} : { home });
+    const engine = new Engine(store);
+    try {
+      const taskId = chooseTask(p.words, p.flags);
+      const sessionId = actorSession(p.flags);
+      if (hasAll) {
+        const res = await engine.checkRun({
+          task: taskId,
+          all: true,
+          session: sessionId,
+        });
+        if (res.mode !== "all") {
+          throw new MeldrailError("INTERNAL", "Unexpected check result", 9);
+        }
+        return `OK checks=${res.total} passed=${res.passed} failed=${res.failed} stage=${res.task.stage}`;
+      }
+      const res = await engine.checkRun({
+        task: taskId,
+        checkKey: get(p.flags, "check"),
+        session: sessionId,
+      });
+      if (res.mode !== "single") {
+        throw new MeldrailError("INTERNAL", "Unexpected check result", 9);
+      }
+      return `OK check=${res.run.id} key=${res.check.check_key} status=${res.run.status} exit=${res.run.exit_code ?? "-"} stage=${res.task.stage}`;
+    } finally {
+      store.close();
+    }
+  }
+  return dispatch(args, envHome);
+}
+
 if (import.meta.main) {
   try {
-    console.log(dispatch(process.argv.slice(2)));
+    console.log(await dispatchAsync(process.argv.slice(2)));
   } catch (error) {
     const failure = classify(error);
     console.error(`ERR ${failure.code} ${preview(failure.message, 180)}`);

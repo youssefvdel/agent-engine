@@ -107,3 +107,87 @@ if "$EXE" inbox --session "$S2" --fake flag > "$TEMP/invalid.out" 2>&1; then
 fi
 [[ "$("$EXE" inbox --session "$S2" | wc -l)" -le 5 ]]
 echo "PASS invalid flags and bounded default inbox"
+
+# Patch lane end-to-end via compiled binary.
+SB="$(getfield "$("$EXE" session start --agent "$AG1")" session)"
+SJ="$(getfield "$("$EXE" session start --agent "$AG2")" session)"
+TASK_PATCH="$(getfield "$("$EXE" task new --project "$PROJECT" --title "Patch E2E" --goal "End-to-end patch delivery" --lane patch)" task)"
+[[ "$("$EXE" contract start "$TASK_PATCH")" == *"version=0 status=editing"* ]]
+[[ "$("$EXE" contract req add "$TASK_PATCH" --key REQ-1 --title "Readme check" --text "Keep README intact" --if-draft-version 0)" == *"version=1"* ]]
+[[ "$("$EXE" contract check add "$TASK_PATCH" --key ACC-1 --title "Check README" --reqs REQ-1 --if-draft-version 1 -- test -f README.md)" == *"version=2"* ]]
+[[ "$("$EXE" contract seal "$TASK_PATCH" --if-draft-version 2 --if-version 0)" == *"stage=building version=1"* ]]
+[[ "$("$EXE" task assign "$TASK_PATCH" --to "$SB" --role builder --if-version 1)" == OK* ]]
+[[ "$("$EXE" task claim "$TASK_PATCH" --role builder --session "$SB")" == OK* ]]
+[[ "$("$EXE" task assign "$TASK_PATCH" --to "$SJ" --role judge --if-version 3)" == OK* ]]
+[[ "$("$EXE" task claim "$TASK_PATCH" --role judge --session "$SJ")" == OK* ]]
+printf 'patched\n' >> "$TEMP/repo/README.md"
+git -C "$TEMP/repo" add README.md
+git -C "$TEMP/repo" commit -qm "patch fix"
+WORK_PATCH="$(getfield "$("$EXE" work submit "$TASK_PATCH" --summary "Patch fix" --if-version 5 --session "$SB")" work)"
+[[ "$("$EXE" check run "$TASK_PATCH" --all --session "$SB")" == *"passed=1 failed=0 stage=work_review"* ]]
+[[ "$("$EXE" review approve "$WORK_PATCH" --note "Clean patch" --if-version 7 --session "$SJ")" == *"stage=verified"* ]]
+[[ "$("$EXE" task deliver "$TASK_PATCH" --kind handoff --ref main --note "Delivered patch" --if-version 8)" == *"stage=delivered"* ]]
+echo "PASS patch lane E2E: work submit -> check run -> review approve -> deliver"
+
+# Feature lane end-to-end (research -> plan -> plan_review -> work -> reject -> resolve -> resubmit -> approve -> deliver).
+AG_EXP="$(getfield "$("$EXE" agent register --name Explorer --provider opencode)" agent)"
+AG_PLAN="$(getfield "$("$EXE" agent register --name Planner --provider opencode)" agent)"
+SE="$(getfield "$("$EXE" session start --agent "$AG_EXP")" session)"
+SP="$(getfield "$("$EXE" session start --agent "$AG_PLAN")" session)"
+TASK_FEAT="$(getfield "$("$EXE" task new --project "$PROJECT" --title "Feature E2E" --goal "Full feature workflow" --lane feature)" task)"
+[[ "$("$EXE" contract start "$TASK_FEAT")" == *"version=0 status=editing"* ]]
+[[ "$("$EXE" contract req add "$TASK_FEAT" --key REQ-1 --title "Feature file" --text "Add feature.txt" --if-draft-version 0)" == *"version=1"* ]]
+[[ "$("$EXE" contract check add "$TASK_FEAT" --key ACC-1 --title "Feature file exists" --reqs REQ-1 --if-draft-version 1 -- test -f feature.txt)" == *"version=2"* ]]
+[[ "$("$EXE" contract seal "$TASK_FEAT" --if-draft-version 2 --if-version 0)" == *"stage=researching version=1"* ]]
+[[ "$("$EXE" task assign "$TASK_FEAT" --to "$SE" --role explorer --if-version 1)" == OK* ]]
+[[ "$("$EXE" task claim "$TASK_FEAT" --role explorer --session "$SE")" == OK* ]]
+[[ "$("$EXE" task assign "$TASK_FEAT" --to "$SP" --role planner --if-version 3)" == OK* ]]
+[[ "$("$EXE" task claim "$TASK_FEAT" --role planner --session "$SP")" == OK* ]]
+[[ "$("$EXE" task assign "$TASK_FEAT" --to "$SB" --role builder --if-version 5)" == OK* ]]
+[[ "$("$EXE" task claim "$TASK_FEAT" --role builder --session "$SB")" == OK* ]]
+[[ "$("$EXE" task assign "$TASK_FEAT" --to "$SJ" --role judge --if-version 7)" == OK* ]]
+[[ "$("$EXE" task claim "$TASK_FEAT" --role judge --session "$SJ")" == OK* ]]
+[[ "$("$EXE" task next "$TASK_FEAT" --session "$SE" | wc -l)" -le 4 ]]
+[[ "$("$EXE" research add "$TASK_FEAT" --key R-1 --source README.md --text "Reviewed repo" --req REQ-1 --session "$SE")" == *"version=1"* ]]
+[[ "$("$EXE" research submit "$TASK_FEAT" --summary "Research done" --if-version 9 --if-draft-version 1 --session "$SE")" == *"stage=planning version=10"* ]]
+[[ "$("$EXE" plan step add "$TASK_FEAT" --key P-1 --title "Add feature.txt" --text "Create feature.txt and commit" --reqs REQ-1 --session "$SP")" == *"version=1"* ]]
+PLAN_ID="$(getfield "$("$EXE" plan submit "$TASK_FEAT" --summary "Plan v1" --if-version 10 --if-draft-version 1 --session "$SP")" plan)"
+[[ "$("$EXE" review approve "$PLAN_ID" --note "Plan approved" --if-version 11 --session "$SJ")" == *"stage=building version=12"* ]]
+printf 'v1\n' > "$TEMP/repo/feature.txt"
+git -C "$TEMP/repo" add feature.txt
+git -C "$TEMP/repo" commit -qm "feature v1"
+WORK_F1="$(getfield "$("$EXE" work submit "$TASK_FEAT" --summary "Feature v1" --if-version 12 --session "$SB")" work)"
+[[ "$("$EXE" check run "$TASK_FEAT" --all --session "$SB")" == *"stage=work_review"* ]]
+[[ "$("$EXE" review finding add "$WORK_F1" --severity major --text "Needs v2 content" --req REQ-1 --session "$SJ")" == OK* ]]
+[[ "$("$EXE" review reject "$WORK_F1" --note "Address major finding" --if-version 14 --session "$SJ")" == *"stage=building version=15"* ]]
+NEXT_BUILD="$("$EXE" task next "$TASK_FEAT" --session "$SB")"
+[[ "$(printf '%s\n' "$NEXT_BUILD" | wc -l)" -le 4 ]]
+FINDING_ID="$(getfield "$NEXT_BUILD" findings)"
+printf 'v2\n' > "$TEMP/repo/feature.txt"
+git -C "$TEMP/repo" add feature.txt
+git -C "$TEMP/repo" commit -qm "feature v2"
+WORK_F2="$(getfield "$("$EXE" work submit "$TASK_FEAT" --summary "Feature v2" --if-version 15 --session "$SB")" work)"
+[[ "$("$EXE" review finding resolve --finding "$FINDING_ID" --artifact "$WORK_F2" --resolution fixed --text "Updated feature.txt to v2" --session "$SB")" == *"resolution=fixed"* ]]
+[[ "$("$EXE" check run "$TASK_FEAT" --all --session "$SB")" == *"stage=work_review"* ]]
+[[ "$("$EXE" review approve "$WORK_F2" --note "Verified v2" --if-version 17 --session "$SJ")" == *"stage=verified version=18"* ]]
+[[ "$("$EXE" task deliver "$TASK_FEAT" --kind merge --ref main --note "Shipped feature" --if-version 18)" == *"stage=delivered version=19"* ]]
+echo "PASS feature lane E2E: research -> plan -> reject -> resolve -> approve -> deliver"
+
+# Backup, restore --force, and doctor verification via compiled binary.
+DOC_ORIG="$("$EXE" doctor)"
+[[ "$DOC_ORIG" == *"integrity=ok fks=0"* && "$DOC_ORIG" == *"repos=1/1 perms=ok stale_runs=0"* ]]
+BACKUP_OUT="$("$EXE" backup --out "$TEMP/backup-smoke")"
+[[ "$BACKUP_OUT" == *"OK backup=$TEMP/backup-smoke schema=3"* ]]
+RESTORE_HOME="$TEMP/restored-home"
+[[ "$("$EXE" init --home "$RESTORE_HOME")" == OK* ]]
+printf 'stale-wal' > "$RESTORE_HOME/meldrail.sqlite-wal"
+printf 'stale-shm' > "$RESTORE_HOME/meldrail.sqlite-shm"
+if "$EXE" restore "$TEMP/backup-smoke" --home "$RESTORE_HOME" > "$TEMP/restore-fail.out" 2>&1; then
+  echo "unexpected success for unforced restore over existing DB" >&2; exit 1
+fi
+[[ "$("$EXE" restore "$TEMP/backup-smoke" --force --home "$RESTORE_HOME")" == "OK restored=$RESTORE_HOME schema=3"* ]]
+[[ ! -e "$RESTORE_HOME/meldrail.sqlite-wal" && ! -e "$RESTORE_HOME/meldrail.sqlite-shm" ]]
+DOC_RESTORED="$("$EXE" doctor --home "$RESTORE_HOME")"
+[[ "$DOC_RESTORED" == "$DOC_ORIG" ]]
+[[ "$("$EXE" task show "$TASK_FEAT" --home "$RESTORE_HOME")" == *"stage=delivered"* ]]
+echo "PASS backup, restore --force, and doctor verification"

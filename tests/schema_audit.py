@@ -5,10 +5,13 @@ Uses only stdlib sqlite3, an in-memory DB, and synthetic fixtures. No user data.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
-SCHEMA = Path(__file__).resolve().parents[1] / "db" / "schema-target.sql"
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA = ROOT / "db" / "schema-target.sql"
+MIGRATIONS_TS = ROOT / "src" / "migrations.ts"
 ZERO = "0" * 64
 ONE = "1" * 64
 A40 = "a" * 40
@@ -169,6 +172,216 @@ def main() -> None:
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     assert query(db,"PRAGMA integrity_check") == ("ok",)
     print(f"PASS FINAL: {TOTAL[0]} allowed/denied invariant checks; {count} tables; empty FK check; integrity ok")
+    db.close()
+
+    audit_live_migrations()
+
+
+def extract_ts_sql(source: str, const_name: str) -> str:
+    match = re.search(rf"export const {const_name}\s*=\s*`([^`]*)`;", source, re.S)
+    assert match is not None, f"Could not find {const_name} in {MIGRATIONS_TS}"
+    return match.group(1)
+
+
+def audit_live_migrations() -> None:
+    src = MIGRATIONS_TS.read_text(encoding="utf8")
+    v1_sql = extract_ts_sql(src, "INITIAL_SCHEMA")
+    v2_sql = extract_ts_sql(src, "MIGRATION_2_CONTRACTS")
+    v3_sql = extract_ts_sql(src, "MIGRATION_3_WORKFLOW")
+
+    db = sqlite3.connect(":memory:")
+    db.execute("PRAGMA foreign_keys=ON")
+    db.executescript(v1_sql)
+    db.executescript(v2_sql)
+    db.executescript(v3_sql)
+    assert query(db, "PRAGMA foreign_keys") == (1,)
+
+    live_tables = {
+        r[0]
+        for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+    }
+    expected_tables = {
+        # v1
+        "installation",
+        "schema_migrations",
+        "projects",
+        "repository_bindings",
+        "agents",
+        "sessions",
+        "tasks",
+        "assignments",
+        "messages",
+        "message_deliveries",
+        "events",
+        # v2
+        "contracts",
+        "contract_drafts",
+        "contract_draft_reqs",
+        "contract_draft_checks",
+        "requirements",
+        "acceptance_checks",
+        "check_requirements",
+        # v3
+        "snapshots",
+        "artifacts",
+        "research_drafts",
+        "research_draft_items",
+        "plan_drafts",
+        "plan_draft_steps",
+        "artifact_requirements",
+        "objects",
+        "check_runs",
+        "review_draft_findings",
+        "reviews",
+        "findings",
+        "finding_resolutions",
+        "delivery_records",
+        "idempotency_records",
+    }
+    missing = expected_tables - live_tables
+    assert not missing, f"Missing live migration tables: {missing}"
+
+    live_count = [0]
+
+    def live_ok(label: str, sql: str, *args: object) -> None:
+        accepted(db, f"[live] {label}", sql, *args)
+        live_count[0] += 1
+
+    def live_bad(label: str, sql: str, *args: object) -> None:
+        rejected(db, f"[live] {label}", sql, *args)
+        live_count[0] += 1
+
+    # Seed valid live entities.
+    for p in ("P1", "P2"):
+        db.execute(
+            "INSERT INTO projects(id,name,status,version,created_at,updated_at) VALUES (?,?,'active',0,'now','now')",
+            (p, p),
+        )
+    db.execute("INSERT INTO repository_bindings VALUES ('B1','P1','M1','/tmp/p1','/tmp/p1/.git','sha1','now')")
+    db.execute("INSERT INTO repository_bindings VALUES ('B2','P2','M1','/tmp/p2','/tmp/p2/.git','sha1','now')")
+    for ag in ("A1", "A2"):
+        db.execute("INSERT INTO agents(id,display_name,provider,enabled,created_at) VALUES (?,?,?,1,'now')", (ag, ag, "local"))
+    for sid, ag in (("S1", "A1"), ("S2", "A2"), ("S3", "A1")):
+        db.execute("INSERT INTO sessions(id,agent_id,adapter,status,created_at,last_seen_at) VALUES (?,?,'cli','active','now','now')", (sid, ag))
+    db.execute(
+        "INSERT INTO tasks(id,project_id,title,goal,stage,lane,paused,version,created_by_session_id,created_at,updated_at) VALUES ('T1','P1','T1','goal','building','feature',0,0,'S1','now','now')"
+    )
+    db.execute(
+        "INSERT INTO tasks(id,project_id,title,goal,stage,lane,paused,version,created_by_session_id,created_at,updated_at) VALUES ('T2','P2','T2','goal','building','patch',0,0,'S2','now','now')"
+    )
+    db.execute(
+        "INSERT INTO tasks(id,project_id,title,goal,stage,lane,paused,version,created_by_session_id,created_at,updated_at) VALUES ('TP1','P1','TP1','goal','verified','patch',0,0,'S1','now','now')"
+    )
+    db.execute(
+        "INSERT INTO contracts(id,task_id,revision,goal,research_waived,digest,sealed_by_session_id,sealed_at) VALUES ('C1','T1',1,'g',0,?,'S1','now')",
+        (ZERO,),
+    )
+    db.execute(
+        "INSERT INTO contracts(id,task_id,revision,goal,research_waived,digest,sealed_by_session_id,sealed_at) VALUES ('C2','T2',1,'g',0,?,'S2','now')",
+        (ZERO,),
+    )
+    db.execute(
+        "INSERT INTO contracts(id,task_id,revision,goal,research_waived,digest,sealed_by_session_id,sealed_at) VALUES ('CP1','TP1',1,'g',0,?,'S1','now')",
+        (ZERO,),
+    )
+    db.execute("INSERT INTO requirements VALUES ('R1','C1','REQ-1','t','d',1)")
+    db.execute("INSERT INTO requirements VALUES ('R2','C2','REQ-2','t','d',1)")
+    db.execute(
+        "INSERT INTO acceptance_checks VALUES ('CK1','C1','ACC-1','t','[\"bun\",\"test\"]','.',60,1,?)",
+        (ZERO,),
+    )
+    db.execute(
+        "INSERT INTO acceptance_checks VALUES ('CK2','C2','ACC-2','t','[\"bun\",\"test\"]','.',60,1,?)",
+        (ZERO,),
+    )
+    db.execute(
+        "INSERT INTO snapshots VALUES ('G1','T1','B1',?,?,'sha1','main',?,'now')",
+        (A40, B40, ZERO),
+    )
+    db.execute(
+        "INSERT INTO snapshots VALUES ('G2','T2','B2',?,?,'sha1','main',?,'now')",
+        (A40, B40, ZERO),
+    )
+    db.execute(
+        "INSERT INTO snapshots VALUES ('GP1','TP1','B1',?,?,'sha1','main',?,'now')",
+        (A40, B40, ZERO),
+    )
+    db.execute(
+        "INSERT INTO artifacts VALUES ('RS1','T1','research',1,'C1',NULL,NULL,'S1','sum','{}',?,'now')",
+        (ZERO,),
+    )
+    db.execute(
+        "INSERT INTO artifacts VALUES ('PL1','T1','plan',1,'C1',NULL,NULL,'S1','sum','{}',?,'now')",
+        (ZERO,),
+    )
+    db.execute(
+        "INSERT INTO artifacts VALUES ('W1','T1','work',1,'C1','PL1','G1','S1','sum','{}',?,'now')",
+        (ZERO,),
+    )
+    db.execute(
+        "INSERT INTO artifacts VALUES ('W2','T1','work',2,'C1','PL1','G1','S1','sum2','{\"v\":2}',?,'now')",
+        (ONE,),
+    )
+    db.execute(
+        "INSERT INTO artifacts VALUES ('PL2','T2','plan',1,'C2',NULL,NULL,'S2','sum','{}',?,'now')",
+        (ZERO,),
+    )
+    db.execute(
+        "INSERT INTO artifacts VALUES ('WP1','TP1','work',1,'CP1',NULL,'GP1','S1','sum','{}',?,'now')",
+        (ZERO,),
+    )
+
+    live_ok("patch work artifact without plan", "INSERT INTO artifacts VALUES ('W_PATCH','T2','work',1,'C2',NULL,'G2','S2','patch','{}',?,'now')", ZERO)
+    live_ok("valid artifact_requirements in same contract", "INSERT INTO artifact_requirements VALUES ('PL1','R1','addresses')")
+    live_ok("valid check_run", "INSERT INTO check_runs(id,task_id,work_artifact_id,check_id,contract_id,snapshot_id,initiated_by_session_id,status,attempt,command_sha256,environment_sha256,created_at,started_at,lease_expires_at) VALUES ('CR1','T1','W1','CK1','C1','G1','S1','running',1,?,?,'now','now','later')", ZERO, ZERO)
+    live_ok("valid review by distinct agent", "INSERT INTO reviews VALUES ('V1','T1','W1','S2','A2','reject','fix',?,'G1','now')", ZERO)
+    live_ok("valid finding in same contract", "INSERT INTO findings VALUES ('F1','V1','major','R1','missing test','now')")
+    live_ok("valid resolution on newer work revision", "INSERT INTO finding_resolutions VALUES ('F1','W2','fixed','added test','S1','now')")
+    live_ok("valid delivery on verified task", "INSERT INTO delivery_records VALUES ('DL1','TP1',NULL,'S1','handoff','main',?,'done','now')", A40)
+    live_ok("valid object", "INSERT INTO objects VALUES (?,12,'text/plain','objects/sha256/00/00',1,'now')", ZERO)
+    live_ok("valid idempotency record", "INSERT INTO idempotency_records VALUES ('S1','work.submit','k1',?,'OK','now')", ZERO)
+    live_ok("valid research_draft", "INSERT INTO research_drafts VALUES ('RD1','T1','S1','C1','editing',0,'now','now')")
+    live_ok("valid plan_draft", "INSERT INTO plan_drafts VALUES ('PD1','T1','S1','C1','editing',0,'now','now')")
+
+    # Adversarial checks on live Migration 3 triggers
+    live_bad("snapshot binding from another project", "INSERT INTO snapshots VALUES ('BAD','T1','B2',?,?,'sha1','main',?,'now')", A40, B40, ZERO)
+    live_bad("artifact contract from another task", "INSERT INTO artifacts VALUES ('BAD','T1','plan',2,'C2',NULL,NULL,'S1','sum','{}',?,'now')", ZERO)
+    live_bad("feature work without plan_artifact_id", "INSERT INTO artifacts VALUES ('BAD','T1','work',3,'C1',NULL,'G1','S1','sum','{}',?,'now')", ZERO)
+    live_bad("work referencing research artifact as plan", "INSERT INTO artifacts VALUES ('BAD','T1','work',3,'C1','RS1','G1','S1','sum','{}',?,'now')", ZERO)
+    live_bad("task current_plan_id pointing to work artifact", "UPDATE tasks SET current_plan_id='W1' WHERE id='T1'")
+    live_bad("task current_work_id pointing to another task", "UPDATE tasks SET current_work_id='WP1' WHERE id='T1'")
+    live_bad("research draft with cross-task contract", "INSERT INTO research_drafts VALUES ('BAD','T1','S1','C2','editing',0,'now','now')")
+    live_bad("plan draft with cross-task contract", "INSERT INTO plan_drafts VALUES ('BAD','T1','S1','C2','editing',0,'now','now')")
+    live_bad("duplicate editing research draft", "INSERT INTO research_drafts VALUES ('BAD','T1','S1','C1','editing',0,'now','now')")
+    live_bad("duplicate editing plan draft", "INSERT INTO plan_drafts VALUES ('BAD','T1','S1','C1','editing',0,'now','now')")
+    live_bad("artifact_requirements across contracts", "INSERT INTO artifact_requirements VALUES ('PL1','R2','addresses')")
+    live_bad("check_run mismatched contract/check", "INSERT INTO check_runs(id,task_id,work_artifact_id,check_id,contract_id,snapshot_id,initiated_by_session_id,status,attempt,command_sha256,environment_sha256,created_at) VALUES ('BAD','T1','W1','CK2','C1','G1','S1','queued',1,?,?,'now')", ZERO, ZERO)
+    live_bad("self-review across different session of same agent", "INSERT INTO reviews VALUES ('BAD','T1','W1','S3','A1','approve','ok',?,'G1','now')", ZERO)
+    live_bad("review with mismatched agent_id", "INSERT INTO reviews VALUES ('BAD','T1','W1','S2','A1','approve','ok',?,'G1','now')", ZERO)
+    live_bad("review with wrong artifact_sha256", "INSERT INTO reviews VALUES ('BAD','T1','W2','S2','A2','approve','ok',?,'G1','now')", ZERO)
+    live_bad("review with wrong snapshot_id", "INSERT INTO reviews VALUES ('BAD','T1','W2','S2','A2','approve','ok',?,'G2','now')", ONE)
+    live_bad("finding referencing another contract requirement", "INSERT INTO findings VALUES ('BAD','V1','major','R2','cross','now')")
+    live_bad("finding resolution against same revision", "INSERT INTO finding_resolutions VALUES ('F1','W1','fixed','nope','S1','now')")
+    live_bad("delivery on non-verified task", "INSERT INTO delivery_records VALUES ('BAD','T1','W1','S1','handoff','main',?,'nope','now')", A40)
+    live_bad("check_run revert running -> queued", "UPDATE check_runs SET status='queued' WHERE id='CR1'")
+    live_bad("check_run immutable identity", "UPDATE check_runs SET attempt=99 WHERE id='CR1'")
+    live_bad("update immutable snapshot", "UPDATE snapshots SET source_ref='evil' WHERE id='G1'")
+    live_bad("delete immutable artifact", "DELETE FROM artifacts WHERE id='W1'")
+    live_bad("update immutable review", "UPDATE reviews SET verdict='approve' WHERE id='V1'")
+    live_bad("update immutable object", "UPDATE objects SET redacted=0 WHERE sha256=?", ZERO)
+    live_bad("delete check_run", "DELETE FROM check_runs WHERE id='CR1'")
+    live_bad("update immutable delivery_record", "UPDATE delivery_records SET note='tampered' WHERE id='DL1'")
+    live_bad("update immutable idempotency_record", "UPDATE idempotency_records SET output_text='tampered' WHERE idempotency_key='k1'")
+
+    # Test terminal check_run immutability directly after transitioning CR1 -> passed
+    db.execute("UPDATE check_runs SET status='passed', exit_code=0, finished_at='now' WHERE id='CR1'")
+    live_bad("mutate terminal passed check_run", "UPDATE check_runs SET status='failed', exit_code=1 WHERE id='CR1'")
+
+    assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert query(db, "PRAGMA integrity_check") == ("ok",)
+    print(f"PASS LIVE MIGRATIONS: {live_count[0]} allowed/denied invariant checks; {len(live_tables)} tables; empty FK check; integrity ok")
     db.close()
 
 

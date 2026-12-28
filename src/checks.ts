@@ -1,0 +1,1038 @@
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import {
+  OPERATOR_SESSION,
+  digest,
+  makeId,
+  utc,
+  worktreesDir,
+  type Store,
+} from "./db.ts";
+import { MeldrailError, ensure } from "./errors.ts";
+import {
+  assertContainedCwd,
+  createDetachedWorktree,
+  removeDetachedWorktree,
+} from "./git.ts";
+import type {
+  AcceptanceCheckRow,
+  ArtifactRow,
+  CheckRunRow,
+  RepositoryBindingRow,
+  SessionRow,
+  SnapshotRow,
+  TaskRow,
+} from "./model.ts";
+import {
+  recordObjectRow,
+  writeObjectBlob,
+  type StagedObjectMeta,
+} from "./objects.ts";
+import { prepareEvidenceText, shapeOutput } from "./shaping.ts";
+import { identifier, keyName, preview } from "./validation.ts";
+
+const ENV_ALLOWLIST = [
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "TERM",
+  "TZ",
+  "TMPDIR",
+] as const;
+
+const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
+const CHECK_CALLER_ROLES = new Set(["builder", "judge", "orchestrator"]);
+
+export function allowlistedEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of ENV_ALLOWLIST) {
+    const val = process.env[key];
+    if (typeof val === "string") env[key] = val;
+  }
+  return env;
+}
+
+export function hashAllowlistedEnv(env: Record<string, string>): string {
+  const sorted = Object.entries(env).sort(([a], [b]) => a.localeCompare(b));
+  return digest(JSON.stringify(sorted));
+}
+
+export function hashCheckCommand(check: AcceptanceCheckRow): string {
+  return digest(
+    JSON.stringify({
+      argv: JSON.parse(check.argv_json) as unknown,
+      cwd: check.cwd_rel,
+      timeoutSec: check.timeout_sec,
+    }),
+  );
+}
+
+function expiresAfterSeconds(sec: number): string {
+  return new Date(Date.now() + sec * 1000).toISOString();
+}
+
+type ExecResult =
+  | {
+      kind: "exited";
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+      durationMs: number;
+    }
+  | {
+      kind: "timed_out";
+      stdout: string;
+      stderr: string;
+      durationMs: number;
+    }
+  | {
+      kind: "spawn_error";
+      message: string;
+      stdout: string;
+      stderr: string;
+      durationMs: number;
+    };
+
+function killProcessGroup(
+  pid: number | undefined,
+  signal: NodeJS.Signals,
+): void {
+  if (pid === undefined || pid <= 0) return;
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Process already exited.
+    }
+  }
+}
+
+async function runAllowlistedArgv(input: {
+  argv: string[];
+  cwd: string;
+  env: Record<string, string>;
+  timeoutSec: number;
+}): Promise<ExecResult> {
+  const started = Date.now();
+  const cmd = input.argv[0]!;
+  const args = input.argv.slice(1);
+
+  return await new Promise<ExecResult>((resolvePromise) => {
+    let settled = false;
+    let timedOut = false;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+    let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+
+    const finish = (result: ExecResult) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (killTimer) clearTimeout(killTimer);
+      resolvePromise(result);
+    };
+
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(cmd, args, {
+        cwd: input.cwd,
+        env: input.env,
+        shell: false,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      finish({
+        kind: "spawn_error",
+        message:
+          error instanceof Error ? error.message : "Failed to spawn process",
+        stdout: "",
+        stderr: "",
+        durationMs: Math.max(0, Date.now() - started),
+      });
+      return;
+    }
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdoutBytes >= MAX_CAPTURE_BYTES) return;
+      const slice =
+        stdoutBytes + chunk.byteLength > MAX_CAPTURE_BYTES
+          ? chunk.subarray(0, MAX_CAPTURE_BYTES - stdoutBytes)
+          : chunk;
+      stdoutChunks.push(slice);
+      stdoutBytes += slice.byteLength;
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderrBytes >= MAX_CAPTURE_BYTES) return;
+      const slice =
+        stderrBytes + chunk.byteLength > MAX_CAPTURE_BYTES
+          ? chunk.subarray(0, MAX_CAPTURE_BYTES - stderrBytes)
+          : chunk;
+      stderrChunks.push(slice);
+      stderrBytes += slice.byteLength;
+    });
+
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      killProcessGroup(child.pid, "SIGTERM");
+      killTimer = setTimeout(() => {
+        killProcessGroup(child.pid, "SIGKILL");
+      }, 2000);
+    }, input.timeoutSec * 1000);
+
+    child.on("error", (error) => {
+      finish({
+        kind: "spawn_error",
+        message: error.message,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        durationMs: Math.max(0, Date.now() - started),
+      });
+    });
+
+    child.on("close", (code, signal) => {
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
+      const durationMs = Math.max(0, Date.now() - started);
+      if (timedOut) {
+        finish({ kind: "timed_out", stdout, stderr, durationMs });
+        return;
+      }
+      const exitCode = code ?? (signal ? 128 : 1);
+      finish({ kind: "exited", exitCode, stdout, stderr, durationMs });
+    });
+  });
+}
+
+export function recoverExpiredCheckRunsInTx(
+  store: Store,
+  taskId?: string,
+): number {
+  const now = utc();
+  const stale = taskId
+    ? store.db
+        .query<CheckRunRow, [string, string]>(
+          "SELECT * FROM check_runs WHERE task_id=? AND status='running' AND lease_expires_at <= ?",
+        )
+        .all(taskId, now)
+    : store.db
+        .query<CheckRunRow, [string]>(
+          "SELECT * FROM check_runs WHERE status='running' AND lease_expires_at <= ?",
+        )
+        .all(now);
+  for (const run of stale) {
+    store.db
+      .query(
+        "UPDATE check_runs SET status='infra_error',error_code='RUNNER_CRASH',summary='Recovered stale running check after lease expiry',finished_at=? WHERE id=?",
+      )
+      .run(now, run.id);
+    store.db
+      .query(
+        "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+      )
+      .run(
+        run.task_id,
+        OPERATOR_SESSION,
+        "check.recovered",
+        JSON.stringify({ runId: run.id, checkId: run.check_id }),
+        now,
+      );
+  }
+  return stale.length;
+}
+
+export function pruneOrphanWorktrees(store: Store): number {
+  const wtRoot = worktreesDir(store.directory);
+  if (!existsSync(wtRoot)) return 0;
+  const activeIds = new Set(
+    store.db
+      .query<{ id: string }, []>(
+        "SELECT id FROM check_runs WHERE status='running'",
+      )
+      .all()
+      .map((r) => r.id),
+  );
+  const bindings = store.db
+    .query<RepositoryBindingRow, [string]>(
+      "SELECT * FROM repository_bindings WHERE machine_id=?",
+    )
+    .all(store.machineId());
+  let pruned = 0;
+  for (const entry of readdirSync(wtRoot)) {
+    if (activeIds.has(entry)) continue;
+    const full = join(wtRoot, entry);
+    let removed = false;
+    for (const b of bindings) {
+      if (existsSync(b.absolute_path)) {
+        removeDetachedWorktree(b.absolute_path, full);
+        removed = true;
+      }
+    }
+    if (!removed) {
+      try {
+        rmSync(full, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup failure.
+      }
+    }
+    pruned++;
+  }
+  return pruned;
+}
+
+export function recoverStaleCheckRuns(store: Store, taskId?: string): number {
+  const cleanTaskId =
+    taskId === undefined ? undefined : identifier(taskId, "task");
+  if (cleanTaskId !== undefined) {
+    const task = store.db
+      .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+      .get(cleanTaskId);
+    ensure(task, "NOT_FOUND", `Task ${cleanTaskId} not found`, 3);
+  }
+  const recovered = store.write(() =>
+    recoverExpiredCheckRunsInTx(store, cleanTaskId),
+  );
+  pruneOrphanWorktrees(store);
+  return recovered;
+}
+
+function authorizeCheckCaller(
+  store: Store,
+  taskId: string,
+  sessionId: string,
+): SessionRow {
+  const session = store.db
+    .query<SessionRow, [string]>("SELECT * FROM sessions WHERE id=?")
+    .get(identifier(sessionId, "session"));
+  ensure(session, "NOT_FOUND", `Session ${sessionId} not found`, 3);
+  ensure(session.status === "active", "ROLE_DENIED", "Session not active", 6);
+  const agent = store.db
+    .query<{ enabled: number }, [string]>(
+      "SELECT enabled FROM agents WHERE id=?",
+    )
+    .get(session.agent_id);
+  ensure(agent && agent.enabled === 1, "ROLE_DENIED", "Agent disabled", 6);
+  if (session.id === OPERATOR_SESSION) return session;
+  const now = utc();
+  const assignment = store.db
+    .query<{ role: string; lease_expires_at: string }, [string, string]>(
+      "SELECT role, lease_expires_at FROM assignments WHERE task_id=? AND session_id=? AND status='active'",
+    )
+    .get(taskId, session.id);
+  ensure(
+    assignment,
+    "ROLE_DENIED",
+    "Session has no active assignment on task",
+    6,
+  );
+  ensure(
+    assignment.lease_expires_at > now,
+    "LEASE_EXPIRED",
+    "Assignment expired; request reassignment",
+    6,
+  );
+  ensure(
+    CHECK_CALLER_ROLES.has(assignment.role),
+    "ROLE_DENIED",
+    "Only builder, judge, orchestrator, or operator can run checks",
+    6,
+  );
+  return session;
+}
+
+function allMandatoryChecksPassed(
+  store: Store,
+  contractId: string,
+  workArtifactId: string,
+  snapshotId: string,
+): boolean {
+  const mandatoryChecks = store.db
+    .query<{ id: string }, [string]>(
+      "SELECT id FROM acceptance_checks WHERE contract_id=? AND mandatory=1",
+    )
+    .all(contractId);
+  for (const mc of mandatoryChecks) {
+    const passed = store.db
+      .query<{ id: string }, [string, string, string]>(
+        "SELECT id FROM check_runs WHERE work_artifact_id=? AND snapshot_id=? AND check_id=? AND status='passed' LIMIT 1",
+      )
+      .get(workArtifactId, snapshotId, mc.id);
+    if (!passed) return false;
+  }
+  return true;
+}
+
+export type CheckExecutionOutcome = {
+  check: AcceptanceCheckRow;
+  run: CheckRunRow;
+  task: TaskRow;
+};
+
+export async function runSingleCheck(
+  store: Store,
+  input: {
+    taskId: string;
+    checkKey: string;
+    sessionId: string;
+    deferAdvance?: boolean;
+  },
+): Promise<CheckExecutionOutcome> {
+  const taskId = identifier(input.taskId, "task");
+  const checkKey = keyName(input.checkKey, "check key");
+  const sessionId = identifier(input.sessionId, "session");
+  const env = allowlistedEnv();
+  const envSha = hashAllowlistedEnv(env);
+
+  type ClaimedContext =
+    | {
+        alreadyPassed: true;
+        check: AcceptanceCheckRow;
+        run: CheckRunRow;
+        task: TaskRow;
+      }
+    | {
+        alreadyPassed: false;
+        check: AcceptanceCheckRow;
+        run: CheckRunRow;
+        binding: RepositoryBindingRow;
+        snapshot: SnapshotRow;
+      };
+
+  const claimed: ClaimedContext = store.write(() => {
+    const task = store.db
+      .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+      .get(taskId);
+    ensure(task, "NOT_FOUND", `Task ${taskId} not found`, 3);
+    const session = authorizeCheckCaller(store, task.id, sessionId);
+    ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+    ensure(
+      task.stage === "verifying",
+      "WRONG_STAGE",
+      `Cannot run checks in stage ${task.stage}`,
+      4,
+    );
+    ensure(
+      task.current_work_id !== null && task.current_contract_id !== null,
+      "WRONG_STAGE",
+      "Task has no current work submission to verify",
+      4,
+    );
+
+    const check = store.db
+      .query<AcceptanceCheckRow, [string, string]>(
+        "SELECT * FROM acceptance_checks WHERE contract_id=? AND check_key=?",
+      )
+      .get(task.current_contract_id, checkKey);
+    ensure(
+      check,
+      "NOT_FOUND",
+      `Check ${checkKey} not found in contract ${task.current_contract_id}`,
+      3,
+    );
+
+    const work = store.db
+      .query<ArtifactRow, [string]>("SELECT * FROM artifacts WHERE id=?")
+      .get(task.current_work_id);
+    ensure(
+      work && work.snapshot_id !== null,
+      "INTERNAL",
+      "Missing work snapshot",
+      9,
+    );
+
+    const snapshot = store.db
+      .query<SnapshotRow, [string]>("SELECT * FROM snapshots WHERE id=?")
+      .get(work.snapshot_id);
+    ensure(snapshot, "INTERNAL", "Snapshot missing", 9);
+
+    const binding = store.db
+      .query<RepositoryBindingRow, [string]>(
+        "SELECT * FROM repository_bindings WHERE id=?",
+      )
+      .get(snapshot.repository_binding_id);
+    ensure(binding, "INTERNAL", "Repository binding missing", 9);
+    ensure(
+      binding.machine_id === store.machineId(),
+      "GIT_ERROR",
+      "Repository binding belongs to a different machine",
+      8,
+    );
+
+    recoverExpiredCheckRunsInTx(store, task.id);
+
+    const runs = store.db
+      .query<CheckRunRow, [string, string]>(
+        "SELECT * FROM check_runs WHERE work_artifact_id=? AND check_id=? ORDER BY attempt DESC",
+      )
+      .all(work.id, check.id);
+
+    const latest = runs[0] ?? null;
+    if (latest?.status === "running") {
+      throw new MeldrailError(
+        "ROLE_TAKEN",
+        `Check ${check.check_key} is already running (${latest.id})`,
+        4,
+      );
+    }
+    if (latest?.status === "passed") {
+      let currentTask = task;
+      if (
+        !input.deferAdvance &&
+        allMandatoryChecksPassed(
+          store,
+          task.current_contract_id,
+          work.id,
+          snapshot.id,
+        )
+      ) {
+        const stamp = utc();
+        store.db
+          .query(
+            "UPDATE tasks SET stage='work_review',version=version+1,updated_at=? WHERE id=?",
+          )
+          .run(stamp, task.id);
+        store.db
+          .query(
+            "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+          )
+          .run(
+            task.id,
+            session.id,
+            "task.stage_changed",
+            JSON.stringify({ from: "verifying", to: "work_review" }),
+            stamp,
+          );
+        currentTask = store.db
+          .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+          .get(task.id)!;
+      }
+      return { alreadyPassed: true, check, run: latest, task: currentTask };
+    }
+
+    const cmdSha = hashCheckCommand(check);
+    const now = utc();
+    const leaseExpires = expiresAfterSeconds(check.timeout_sec + 30);
+    const maxEpoch = runs.reduce((acc, r) => Math.max(acc, r.lease_epoch), 0);
+
+    let claimedRunId: string;
+    if (latest?.status === "queued") {
+      const nextEpoch = maxEpoch + 1;
+      store.db
+        .query(
+          "UPDATE check_runs SET status='running',lease_epoch=?,lease_expires_at=?,initiated_by_session_id=?,command_sha256=?,environment_sha256=?,started_at=? WHERE id=?",
+        )
+        .run(
+          nextEpoch,
+          leaseExpires,
+          session.id,
+          cmdSha,
+          envSha,
+          now,
+          latest.id,
+        );
+      claimedRunId = latest.id;
+    } else {
+      const nextAttempt = (latest?.attempt ?? 0) + 1;
+      const nextEpoch = maxEpoch + 1;
+      claimedRunId = makeId("CR");
+      store.db
+        .query(
+          "INSERT INTO check_runs(id,task_id,work_artifact_id,check_id,contract_id,snapshot_id,initiated_by_session_id,status,attempt,lease_epoch,lease_expires_at,command_sha256,environment_sha256,created_at,started_at) VALUES (?,?,?,?,?,?,?,'running',?,?,?,?,?,?,?)",
+        )
+        .run(
+          claimedRunId,
+          task.id,
+          work.id,
+          check.id,
+          task.current_contract_id,
+          snapshot.id,
+          session.id,
+          nextAttempt,
+          nextEpoch,
+          leaseExpires,
+          cmdSha,
+          envSha,
+          now,
+          now,
+        );
+    }
+
+    if (session.id !== OPERATOR_SESSION) {
+      store.db
+        .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
+        .run(now, session.id);
+    }
+    store.db
+      .query(
+        "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+      )
+      .run(
+        task.id,
+        session.id,
+        "check.started",
+        JSON.stringify({ runId: claimedRunId, checkKey: check.check_key }),
+        now,
+      );
+
+    const run = store.db
+      .query<CheckRunRow, [string]>("SELECT * FROM check_runs WHERE id=?")
+      .get(claimedRunId)!;
+    return { alreadyPassed: false, check, run, binding, snapshot };
+  });
+
+  if (claimed.alreadyPassed) {
+    return {
+      check: claimed.check,
+      run: claimed.run,
+      task: claimed.task,
+    };
+  }
+
+  const { check, run, binding, snapshot } = claimed;
+  const wtPath = join(worktreesDir(store.directory), run.id);
+
+  let execOutcome:
+    | { ok: true; exec: ExecResult }
+    | { ok: false; error: MeldrailError; errorCode: string };
+
+  try {
+    createDetachedWorktree(binding.absolute_path, wtPath, snapshot.commit_oid);
+    const resolvedCwd = assertContainedCwd(wtPath, check.cwd_rel);
+    const argv = JSON.parse(check.argv_json) as string[];
+    const exec = await runAllowlistedArgv({
+      argv,
+      cwd: resolvedCwd,
+      env,
+      timeoutSec: check.timeout_sec,
+    });
+    execOutcome = { ok: true, exec };
+  } catch (error) {
+    const melErr =
+      error instanceof MeldrailError
+        ? error
+        : new MeldrailError("IO_FAILURE", "Check worktree execution failed", 8);
+    const errorCode =
+      melErr.code === "INVALID_INPUT" ? "PATH_ESCAPE" : "WORKTREE_ERROR";
+    execOutcome = { ok: false, error: melErr, errorCode };
+  } finally {
+    removeDetachedWorktree(binding.absolute_path, wtPath);
+  }
+
+  let stdoutBlob: StagedObjectMeta | null = null;
+  let stderrBlob: StagedObjectMeta | null = null;
+  if (execOutcome.ok) {
+    const cleanOut = prepareEvidenceText(execOutcome.exec.stdout);
+    const cleanErr = prepareEvidenceText(execOutcome.exec.stderr);
+    if (cleanOut.length > 0) {
+      stdoutBlob = writeObjectBlob(store.directory, cleanOut);
+    }
+    if (cleanErr.length > 0) {
+      stderrBlob = writeObjectBlob(store.directory, cleanErr);
+    }
+  }
+
+  const phaseB = store.write(() => {
+    const now = utc();
+    const currentRun = store.db
+      .query<CheckRunRow, [string]>("SELECT * FROM check_runs WHERE id=?")
+      .get(run.id)!;
+    const currentTask = store.db
+      .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+      .get(run.task_id)!;
+
+    const fenced =
+      currentRun.status !== "running" ||
+      currentRun.lease_epoch !== run.lease_epoch ||
+      currentTask.stage !== "verifying" ||
+      currentTask.paused !== 0 ||
+      currentTask.current_work_id !== run.work_artifact_id ||
+      currentTask.current_contract_id !== run.contract_id;
+
+    if (fenced) {
+      if (currentRun.status === "running") {
+        store.db
+          .query(
+            "UPDATE check_runs SET status='canceled',error_code='STALE_TASK_STATE',summary='Fenced out by concurrent task state change',finished_at=? WHERE id=?",
+          )
+          .run(now, currentRun.id);
+        store.db
+          .query(
+            "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+          )
+          .run(
+            currentTask.id,
+            sessionId,
+            "check.canceled",
+            JSON.stringify({
+              runId: currentRun.id,
+              reason: "STALE_TASK_STATE",
+            }),
+            now,
+          );
+      }
+      return { action: "fenced" as const };
+    }
+
+    if (stdoutBlob) recordObjectRow(store.db, stdoutBlob, now);
+    if (stderrBlob) recordObjectRow(store.db, stderrBlob, now);
+
+    if (!execOutcome.ok) {
+      const summary = preview(shapeOutput(execOutcome.error.message, 400), 200);
+      store.db
+        .query(
+          "UPDATE check_runs SET status='infra_error',error_code=?,summary=?,finished_at=? WHERE id=?",
+        )
+        .run(execOutcome.errorCode, summary, now, run.id);
+      store.db
+        .query(
+          "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+        )
+        .run(
+          currentTask.id,
+          sessionId,
+          "check.infra_error",
+          JSON.stringify({
+            runId: run.id,
+            checkKey: check.check_key,
+            errorCode: execOutcome.errorCode,
+          }),
+          now,
+        );
+      return {
+        action: "infra_error" as const,
+        error: execOutcome.error,
+      };
+    }
+
+    const res = execOutcome.exec;
+    let status: "passed" | "failed" | "timed_out" | "infra_error";
+    let exitCode: number | null = null;
+    let errorCode: string | null = null;
+    let rawSummary: string;
+
+    if (res.kind === "spawn_error") {
+      status = "infra_error";
+      errorCode = "SPAWN_ERROR";
+      rawSummary = res.message;
+    } else if (res.kind === "timed_out") {
+      status = "timed_out";
+      errorCode = "TIMEOUT";
+      rawSummary = `Timed out after ${check.timeout_sec}s`;
+    } else if (res.exitCode === 0) {
+      status = "passed";
+      exitCode = 0;
+      rawSummary = `Passed (${res.durationMs}ms)`;
+    } else {
+      status = "failed";
+      exitCode = res.exitCode;
+      errorCode = `EXIT_${res.exitCode}`;
+      const detail =
+        res.stderr.trim() || res.stdout.trim() || `exit ${res.exitCode}`;
+      rawSummary = `Exit ${res.exitCode}: ${shapeOutput(detail, 300)}`;
+    }
+
+    const summary = preview(prepareEvidenceText(rawSummary), 240);
+    store.db
+      .query(
+        "UPDATE check_runs SET status=?,exit_code=?,duration_ms=?,stdout_sha256=?,stderr_sha256=?,error_code=?,summary=?,finished_at=? WHERE id=?",
+      )
+      .run(
+        status,
+        exitCode,
+        res.durationMs,
+        stdoutBlob?.sha256 ?? null,
+        stderrBlob?.sha256 ?? null,
+        errorCode,
+        summary,
+        now,
+        run.id,
+      );
+    store.db
+      .query(
+        "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+      )
+      .run(
+        currentTask.id,
+        sessionId,
+        `check.${status}`,
+        JSON.stringify({
+          runId: run.id,
+          checkKey: check.check_key,
+          exitCode,
+          durationMs: res.durationMs,
+        }),
+        now,
+      );
+
+    if (status === "infra_error") {
+      return {
+        action: "infra_error" as const,
+        error: new MeldrailError(
+          "IO_FAILURE",
+          `Check ${check.check_key} infra error: ${summary}`,
+          8,
+        ),
+      };
+    }
+
+    if (
+      check.mandatory === 1 &&
+      (status === "failed" || status === "timed_out")
+    ) {
+      const queuedSiblings = store.db
+        .query<{ id: string }, [string]>(
+          "SELECT id FROM check_runs WHERE work_artifact_id=? AND status='queued'",
+        )
+        .all(run.work_artifact_id);
+      for (const sib of queuedSiblings) {
+        store.db
+          .query(
+            "UPDATE check_runs SET status='canceled',error_code='SIBLING_FAILED',summary='Canceled after mandatory check failure',finished_at=? WHERE id=?",
+          )
+          .run(now, sib.id);
+      }
+      store.db
+        .query(
+          "UPDATE tasks SET stage='building',version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(now, currentTask.id);
+      store.db
+        .query(
+          "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+        )
+        .run(
+          currentTask.id,
+          sessionId,
+          "task.stage_changed",
+          JSON.stringify({
+            from: "verifying",
+            to: "building",
+            reason: `${check.check_key} ${status}`,
+          }),
+          now,
+        );
+      return {
+        action: "mandatory_failed" as const,
+        run: store.db
+          .query<CheckRunRow, [string]>("SELECT * FROM check_runs WHERE id=?")
+          .get(run.id)!,
+        task: store.db
+          .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+          .get(currentTask.id)!,
+      };
+    }
+
+    if (
+      !input.deferAdvance &&
+      allMandatoryChecksPassed(
+        store,
+        currentTask.current_contract_id!,
+        run.work_artifact_id,
+        run.snapshot_id,
+      )
+    ) {
+      store.db
+        .query(
+          "UPDATE tasks SET stage='work_review',version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(now, currentTask.id);
+      store.db
+        .query(
+          "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+        )
+        .run(
+          currentTask.id,
+          sessionId,
+          "task.stage_changed",
+          JSON.stringify({ from: "verifying", to: "work_review" }),
+          now,
+        );
+    }
+
+    const updatedRun = store.db
+      .query<CheckRunRow, [string]>("SELECT * FROM check_runs WHERE id=?")
+      .get(run.id)!;
+    const updatedTask = store.db
+      .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+      .get(currentTask.id)!;
+
+    return {
+      action:
+        status === "passed"
+          ? ("passed" as const)
+          : ("optional_failed" as const),
+      run: updatedRun,
+      task: updatedTask,
+    };
+  });
+
+  if (phaseB.action === "fenced") {
+    throw new MeldrailError(
+      "VERSION_CONFLICT",
+      `Check run ${run.id} fenced out by concurrent task state change`,
+      5,
+    );
+  }
+  if (phaseB.action === "infra_error") {
+    throw phaseB.error;
+  }
+  if (
+    phaseB.action === "mandatory_failed" ||
+    phaseB.action === "optional_failed"
+  ) {
+    throw new MeldrailError(
+      "CHECK_FAILED",
+      `Check ${check.check_key} ${phaseB.run.status}: ${phaseB.run.summary ?? phaseB.run.error_code ?? "failed"}`,
+      7,
+    );
+  }
+
+  return { check, run: phaseB.run, task: phaseB.task };
+}
+
+export async function runAllChecks(
+  store: Store,
+  input: { taskId: string; sessionId: string },
+): Promise<{
+  total: number;
+  passed: number;
+  failed: number;
+  task: TaskRow;
+  runs: CheckRunRow[];
+}> {
+  const taskId = identifier(input.taskId, "task");
+  const sessionId = identifier(input.sessionId, "session");
+
+  const initial = store.write(() => {
+    const task = store.db
+      .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+      .get(taskId);
+    ensure(task, "NOT_FOUND", `Task ${taskId} not found`, 3);
+    authorizeCheckCaller(store, task.id, sessionId);
+    ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+    ensure(
+      task.stage === "verifying",
+      "WRONG_STAGE",
+      `Cannot run checks in stage ${task.stage}`,
+      4,
+    );
+    ensure(
+      task.current_work_id !== null && task.current_contract_id !== null,
+      "WRONG_STAGE",
+      "Task has no current work submission to verify",
+      4,
+    );
+    const checks = store.db
+      .query<AcceptanceCheckRow, [string]>(
+        "SELECT * FROM acceptance_checks WHERE contract_id=? ORDER BY mandatory DESC, check_key ASC",
+      )
+      .all(task.current_contract_id);
+    return { task, checks };
+  });
+
+  let passedCount = 0;
+  let optionalFailedCount = 0;
+  const completedRuns: CheckRunRow[] = [];
+
+  for (const check of initial.checks) {
+    const existingPass = store.db
+      .query<CheckRunRow, [string, string]>(
+        "SELECT * FROM check_runs WHERE work_artifact_id=? AND check_id=? AND status='passed' ORDER BY attempt DESC LIMIT 1",
+      )
+      .get(initial.task.current_work_id!, check.id);
+    if (existingPass) {
+      passedCount++;
+      completedRuns.push(existingPass);
+      continue;
+    }
+
+    try {
+      const outcome = await runSingleCheck(store, {
+        taskId,
+        checkKey: check.check_key,
+        sessionId,
+        deferAdvance: true,
+      });
+      passedCount++;
+      completedRuns.push(outcome.run);
+    } catch (error) {
+      if (error instanceof MeldrailError && error.code === "CHECK_FAILED") {
+        if (check.mandatory === 1) {
+          throw error;
+        }
+        optionalFailedCount++;
+        const latest = store.db
+          .query<CheckRunRow, [string, string]>(
+            "SELECT * FROM check_runs WHERE work_artifact_id=? AND check_id=? ORDER BY attempt DESC LIMIT 1",
+          )
+          .get(initial.task.current_work_id!, check.id);
+        if (latest) completedRuns.push(latest);
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  // Ensure transition if all mandatory checks passed (e.g. if all mandatory were already passed and only optional ran).
+  const finalTask = store.write(() => {
+    const task = store.db
+      .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+      .get(taskId)!;
+    if (
+      task.stage === "verifying" &&
+      task.current_contract_id &&
+      task.current_work_id
+    ) {
+      const work = store.db
+        .query<ArtifactRow, [string]>("SELECT * FROM artifacts WHERE id=?")
+        .get(task.current_work_id);
+      if (
+        work?.snapshot_id &&
+        allMandatoryChecksPassed(
+          store,
+          task.current_contract_id,
+          work.id,
+          work.snapshot_id,
+        )
+      ) {
+        const now = utc();
+        store.db
+          .query(
+            "UPDATE tasks SET stage='work_review',version=version+1,updated_at=? WHERE id=?",
+          )
+          .run(now, task.id);
+        store.db
+          .query(
+            "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
+          )
+          .run(
+            task.id,
+            sessionId,
+            "task.stage_changed",
+            JSON.stringify({ from: "verifying", to: "work_review" }),
+            now,
+          );
+      }
+    }
+    return store.db
+      .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+      .get(taskId)!;
+  });
+
+  return {
+    total: initial.checks.length,
+    passed: passedCount,
+    failed: optionalFailedCount,
+    task: finalTask,
+    runs: completedRuns,
+  };
+}

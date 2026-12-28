@@ -1,144 +1,83 @@
 # Meldrail requirement traceability + architecture audit checklist
 
-Date: 2026-12-28. **Draft.** Authoritative architecture, DDL, CLI and state machines are cross-referenced below. No release until every requirement has an observable acceptance check. Green checks mean *design representation*, not implementation success.
+Date: 2026-12-28. **Updated for Migrations 1–3 + OpenCode V2 Adapter + M5 Benchmark.**
+Executable checks live in `tests/*.test.ts`, `tests/cli_smoke.sh`, `tests/schema_audit.py`, and `scripts/benchmark.ts`. Features marked **Deferred** below are explicitly not implemented yet.
 
-## Product requirements → mechanism → tests
+## Product requirements → mechanism → implementation status & tests
 
-| Req | User need | Design element | Test family |
-|---|---|---|---|
-| REQ-01 | CLI usable by all terminal-capable agents | `CLI_PROTOCOL.md` compact command grammar | T-CLI-01..12 |
-| REQ-02 | Minimal agent context | bounded default output, `task next`, targeted `show` | T-CLI-13..17 |
-| REQ-03 | Projects in existing Git locations | projects + repository_bindings | T-PROJ-01..08 |
-| REQ-04 | Task contract inputs without YAML | editable drafts + immutable contracts | T-CONTRACT-01..14 |
-| REQ-05 | Requirements mapped to checks | requirements/checks/check_requirements | T-CONTRACT-15..20 |
-| REQ-06 | Explorer/planner/builder/judge roles | assignments per task; session identity | T-ASSIGN-01..18 |
-| REQ-07 | Direct messages between agents | messages + delivery receipts, inbox/ack | T-MSG-01..22 |
-| REQ-08 | No lost or duplicated work | transactions, versions, idempotency, leases | T-CONC-01..20 |
-| REQ-09 | Explicit plan review | plan artifact + judge verdict and findings | T-PLAN-01..19 |
-| REQ-10 | Code author cannot self-approve | artifact author→agent and reviewer→agent policy | T-REVIEW-01..14 |
-| REQ-11 | Judge checks actual committed code | Git snapshot+work artifact+check_runs | T-GIT-01..18 |
-| REQ-12 | Engine gates task completion | state machine, required checks, policy | T-STATE-01..28 |
-| REQ-13 | Proof survives session crashes | evidence store, append-only event journal | T-REC-01..20 |
-| REQ-14 | Handle network and agent failure | message retries, leases, dead-letter | T-REC-21..32 |
-| REQ-15 | Avoid Git interference | no auto-reset/push, isolated worktree option | T-GIT-19..26 |
-| REQ-16 | Bun 1.5 strict types and style | bun check/lint/fmt/test gates | T-QUALITY-01..07 |
-| REQ-17 | Can add dashboard without rewrite | independent domain services, shared TS DTOs | T-ARCH-01..08 |
-| REQ-18 | No hidden permissions claim | explicit cooperative trust boundary | T-SEC-01..18 |
-| REQ-19 | Windows+Linux experience | SSH command path, machine bindings | T-PORT-01..12 |
-| REQ-20 | User controls release/cancellation | operator-only delivery/cancel/pause | T-OPER-01..13 |
+| Req | User need | Implemented mechanism | Status | Test coverage |
+|---|---|---|---|---|
+| REQ-01 | CLI usable by all terminal-capable agents | `src/cli.ts` compact flag/argv grammar, `dist/meldrail` compiled binary | **Implemented** | `tests/engine.test.ts`, `tests/cli_smoke.sh` |
+| REQ-02 | Minimal agent context | `<=4`-line `task next`, 1-line writes, bounded `inbox`, `objects/` excerpting | **Implemented** | `tests/engine.test.ts`, `tests/feature_lane.test.ts`, `scripts/benchmark.ts` |
+| REQ-03 | Projects in existing Git locations | `projects` + `repository_bindings` via `--git-common-dir` + `machine-id` | **Implemented** | `tests/engine.test.ts`, `tests/patch_lane.test.ts` |
+| REQ-04 | Task contract inputs without YAML | `contract_drafts`, `contract start/req/check/seal/show`, `--revise` | **Implemented** | `tests/engine.test.ts`, `tests/feature_lane.test.ts` |
+| REQ-05 | Requirements mapped to checks | `requirements`, `acceptance_checks`, `check_requirements` (same-contract FK) | **Implemented** | `tests/engine.test.ts`, `tests/schema_audit.py` |
+| REQ-06 | Explorer/planner/builder/judge roles | Task-scoped `assignments`, `lease_epoch`, `sessions`, role fencing | **Implemented** | `tests/engine.test.ts`, `tests/feature_lane.test.ts` |
+| REQ-07 | Direct messages between agents | `messages` + `message_deliveries`, `inbox/show/ack`, cursor pagination | **Implemented** | `tests/engine.test.ts`, `tests/cli_smoke.sh` |
+| REQ-08 | No lost or duplicated work | `BEGIN IMMEDIATE`, optimistic `version`, `idempotency_records`, `lease_epoch` | **Implemented** | `tests/engine.test.ts`, `tests/recovery.test.ts`, `tests/cli_smoke.sh` |
+| REQ-09 | Explicit plan review | `plan_drafts`, immutable `artifacts` (`plan`), `plan submit` req coverage, `reviews` | **Implemented** | `tests/feature_lane.test.ts` |
+| REQ-10 | Code author cannot self-approve | `author.agent_id != reviewer.agent_id` in engine + `guard_review_scope` SQL trigger | **Implemented** | `tests/patch_lane.test.ts`, `tests/feature_lane.test.ts`, `scripts/benchmark.ts` |
+| REQ-11 | Judge checks actual committed code | `snapshots` (commit/tree/status SHA-256) + detached-worktree `check_runs` | **Implemented** | `tests/patch_lane.test.ts` |
+| REQ-12 | Engine gates task completion | Stage machine + mandatory checks + `finding_resolutions` (`policies` table deferred) | **Implemented (core)** | `tests/patch_lane.test.ts`, `tests/feature_lane.test.ts` |
+| REQ-13 | Proof survives session crashes | `objects/` SHA-256 store, append-only `events`, `check recover`, `backup`/`restore`/`doctor` | **Implemented** | `tests/recovery.test.ts`, `tests/cli_smoke.sh` |
+| REQ-14 | Handle network and agent failure | Idempotent replays, assignment lease expiry/revoke, stale `check_runs` recovery (`outbox` deferred) | **Partial** | `tests/engine.test.ts`, `tests/recovery.test.ts` |
+| REQ-15 | Avoid Git interference | Argv-only `git`, no auto-reset/push, detached clean temp worktrees | **Implemented** | `tests/patch_lane.test.ts` |
+| REQ-16 | Bun 1.5 strict types and style | `bun check`, `bun lint --type-aware --max-warnings 0`, `bun fmt --check`, `bun test` | **Implemented** | CI / local gate commands |
+| REQ-17 | Can add adapters without rewrite | Core services in `src/*.ts` independent of `src/cli.ts`; `adapters/opencode/` V2 plugin verified | **Implemented** | `tests/opencode_adapter.test.ts` |
+| REQ-18 | No hidden permissions claim | Explicit cooperative local-user trust boundary documented | **Implemented** | `README.md`, `docs/SECURITY_RECOVERY.md` |
+| REQ-19 | Windows+Linux experience | Linux local SQLite WAL + `machine-id` bindings; live Windows SSH matrix not yet run | **Partial** | Linux tested; Windows SSH pending |
+| REQ-20 | User controls release/cancellation | Operator-only `task deliver`, `task cancel`, `task pause`/`resume`, `task revoke` | **Implemented** | `tests/engine.test.ts`, `tests/patch_lane.test.ts`, `tests/feature_lane.test.ts` |
 
 ## End-to-end acceptance scenarios
 
-**E2E-01 Happy path:** init → project add → register 4 agents → open sessions → task create → requirements + checks → contract seal → explore+research → plan draft+submit → judge approves → builder changes code in test repo+commits → check runner passes in isolated snapshot → judge independent review → verified → operator delivery. Every step returns one compact response; every persisted mutation creates one event.
+- **E2E-01 Happy path (patch & feature):** Implemented and passing via `tests/patch_lane.test.ts`, `tests/feature_lane.test.ts`, `tests/cli_smoke.sh`, and `scripts/benchmark.ts`.
+- **E2E-02 Reject/repair:** Implemented and passing (both plan rejection/repair and check failure/work rejection/finding resolution loops) in `tests/feature_lane.test.ts`, `tests/cli_smoke.sh`, and `scripts/benchmark.ts`.
+- **E2E-03 Concurrency:** Parallel `task assign` race and duplicate `message send` idempotency verified in `tests/cli_smoke.sh` and `scripts/benchmark.ts`.
+- **E2E-04 Crash recovery:** Stale running checks (`RUNNER_CRASH` recovery), `VACUUM INTO` `backup`, `restore --force` (WAL/SHM cleanup + object/DB integrity checks), and `doctor` verified in `tests/recovery.test.ts` and `tests/cli_smoke.sh`.
+- **E2E-05 Stale snapshot & dirty tree:** Verified in `tests/patch_lane.test.ts` and `scripts/benchmark.ts` (dirty untracked file blocked, post-check commit triggers `ERR STALE_SNAPSHOT`, linked worktrees supported).
+- **E2E-06 Session renewal / revocation:** Verified in `tests/engine.test.ts` and `tests/patch_lane.test.ts` (`lease_epoch` fencing, `task revoke`, Tx B stale epoch discard).
+- **E2E-07 Contract revision:** Verified in `tests/feature_lane.test.ts` (`contract start --revise` + `seal` rev>=2 invalidates prior plan/work, abandons active drafts, cancels live check runs).
+- **E2E-08 Long/noisy logs & secret redaction:** Verified in `tests/recovery.test.ts`, `tests/patch_lane.test.ts`, and `tests/opencode_adapter.test.ts` (env allowlist stripping, 1/3+2/3 truncation, secret redaction before spill/storage).
+- **E2E-09 Partial machine failure / corruption:** Tampered/missing objects, tampered DB, missing repo paths, and `check recover` verified in `tests/recovery.test.ts`.
+- **E2E-10 Windows agent through SSH:** Design documented (`machine-id` per host binding); live Windows-to-Linux SSH test run remains open.
 
-**E2E-02 Reject/repair:** judge rejects plan with finding; task returns to planning, new revision; judge approves; build check fails; builder repairs and commits new snapshot; check passes; judge rejects for semantic error; builder fixes and resubmits; final judge approves; no prior approval/check is misapplied.
+## Release gates (Bun 1.5)
 
-**E2E-03 Concurrency:** two separate CLI processes claim same task/role concurrently; exactly one active assignment. Two plan submissions with same expected version: exactly one accepted. Duplicate message sends with same idempotency key: exactly one stored durable delivery.
-
-**E2E-04 Crash recovery:** kill process (a) after output file flush (b) after database commit but before printing (c) while check runs (d) mid-inbox lease; verify no false success, no lost deliverable, no double-apply and consistent events.
-
-**E2E-05 Stale snapshot:** commit A passes checks; commit B changes tracked code; old work review approval is blocked. A dirty untracked file before work submit is blocked. Newly generated ignored files from tests don't change canonical proof; runner always uses fresh worktree.
-
-**E2E-06 Session renewal:** builder session crashes, lease expires; new session/assignment resumes, old session cannot submit even with old task version.
-
-**E2E-07 Contract revision:** while building on contract R1, operator revises R2. Old plan/work approvals and checks fail closed; new plan required.
-
-**E2E-08 Long/noisy logs:** acceptance runner emits 1,000,000 lines or secrets; default CLI response stays ≤4 lines and does not reveal secret-looking values; evidence size caps are enforced.
-
-**E2E-09 Partial machine failure:** disk fills, SQLite busy, evidence store missing, Git invalid, expired lease; each action returns classified error without partial commit.
-
-**E2E-10 Windows agent through SSH:** Windows terminal executes CLI on Linux over verified SSH, accesses same task state; SQLite file is never opened via Y: SMB; no local-path assumption leaks into Git commands.
-
-## Property and invariant tests
-
-- For every stage, generate all operations. Every disallowed edge returns failure, and database snapshot remains unchanged except explicit rejected-command security audits if policy requires.
-- For every immutable table, UPDATE and DELETE attempts fail at the SQL level.
-- For every foreign-key relationship, missing parent insertion fails.
-- For every scoped relationship, intentionally cross-connect tasks/projects/contracts; app must refuse, and DB constraint/trigger should refuse where feasible.
-- Generate dependency DAGs of up to N tasks; adding a back edge must fail, inserting legal independent edges must pass.
-- For every revision, attempt stale expected-version mutation; must be rejected with correct current version.
-- Replay idempotent operations N times and compare DB state/events: exactly one accepted effect.
-- Every successful state mutation must have one matching event and durable outbox/notification where specified.
-- For every approved review, verify `artifact.digest`, `artifact.author.agent_id != reviewer.agent_id`, active contract/plan and same Git snapshot.
-- For every `verified` task, verify all mandatory acceptance checks passed on that exact snapshot with the current policy.
-- A rejected task cannot become `verified` by reusing an old review.
-- Close/revoke sessions and assignments under random message/check activity; no stale holder writes.
-- Inject process terminations at database and filesystem boundaries; replay must be safe.
-- Query output for secrets/overlong lines; default `next`, inbox, status must fit budgets.
-- Fuzz all CLI arguments and Unicode/path inputs; parser must not panic, silently truncate identifiers, or shell-evaluate data.
-- Verify UTC times and opaque IDs don't depend on local clocks for ordering; use DB integer sequence as authoritative order.
-- Vary Git SHA-1 vs SHA-256 repositories, symlinks, submodules, detached HEAD, large trees, rename of repository and cross-host path differences.
-- Crash during SQLite backup and migration; no database state is ambiguously migrated.
-
-## Precise "ready to start coding" criteria
-
-Architecture design review must demonstrate:
-1. Every CLI command declares required+optional flags, actor capability, guard, transaction side effects and exact compact success/error output.
-2. Every state transition has explicit error paths.
-3. Every persistent field has an owner and lifecycle.
-4. No circular dependency between service modules; no CLI parser in core.
-5. No path permits self-review, stale verification or direct "done" from builder.
-6. Documented security boundary is accurate (cooperative local CLI, not sandbox).
-7. Storage backup, restore, migration, crash and concurrency procedures are specified.
-8. All remaining open issues are recorded; **no known P0/P1 gap may be disguised as complete**.
-
-## Implementation release gates
-
-On Bun 1.5, each milestone MUST run:
 ```sh
 ~/.bun/bin/bun check --no-script
-~/.bun/bin/bun lint --no-script --type-aware --max-warnings 0 src tests
-~/.bun/bin/bun fmt --check src tests
+~/.bun/bin/bun lint --no-script --type-aware --max-warnings 0 src tests scripts/benchmark.ts
+~/.bun/bin/bun fmt --check src tests scripts/benchmark.ts
 ~/.bun/bin/bun test
 python3 tests/schema_audit.py
 ~/.bun/bin/bun run build
 bash tests/cli_smoke.sh
+~/.bun/bin/bun run scripts/benchmark.ts
 ```
-Also execute schema `PRAGMA foreign_key_check` and `PRAGMA integrity_check`, and end-to-end CLI tests from a temporary test repo.
 
-Each release candidate requires fresh evidence of Git state, exact command, exit code, duration, platform/version, number of tests, and artifact SHA-256. An informational report without successful executable checks is not a release.
+## Performance and context efficiency budgets (measured in `docs/BENCHMARK.md`)
 
-## Performance and context efficiency budgets (hypotheses, verify later)
-
-- `task next`: ≤4 lines, normally ≤300 bytes; no raw logs.
-- `message send`: 1 line.
+- `task next`: `<=4` lines, measured max **290 B** (patch) / **335 B** (feature across all stages).
+- `message send`: `1` line.
 - `inbox`: default max 5 messages, opt-in max 20.
-- No need for the AI to retain YAML schema instructions between calls.
-- CLI startup + SQLite simple task query target <100 ms on Linux SSD after warmup; measured later.
-- RAM target <50 MiB idle for a persistent future daemon; **not** a blocker for CLI-first architecture.
-- No external network for local CLI operations by default.
-- Agent collaboration benchmark must compare workflow cost, tokens, quality and repeated corrections versus existing OpenCode workflow; success is not guaranteed by adopting this architecture.
+- Warm CLI latency (`dist/meldrail` on Linux local disk): **21–29 ms** median (`version` 21.3 ms, `task next` 24.4 ms, `doctor` 29.0 ms), well under the `<100 ms` budget.
+- Coordination payload vs baseline 7-YAML set (`112,523 B`): **1,926 B** (`98.3%` smaller) for patch lane; **3,974 B** (`96.5%` smaller) for full feature lane with two rejection cycles.
+- Adversarial defect rejection rate: **8/8 (100%)** blocked.
+- Daemon RAM `<50 MiB`: deferred (no persistent daemon in CLI-first release).
 
-## Gaps found during reverse trace (must fix before shipping)
+## Gap register (status after Migrations 1–3)
 
-| Gap | Severity | Resolution |
+| Gap | Severity | Status / Resolution |
 |---|---|---|
-| Initial scaffold has global role per agent | Resolved (v0.1) | Replaced by task-scoped assignments and sessions |
-| Initial scaffold lacks project/session identity | Resolved (v0.1) | Implemented in migration 1 (`src/migrations.ts`) |
-| Initial scaffold has no real CLI and cannot typecheck | Resolved (v0.1) | Compiled CLI + Bun 1.5 checks passing |
-| Target DDL lacks mutable draft storage for incremental commands | Resolved (design) | Target DDL includes `drafts`; v0.2 uses typed contract draft tables |
-| Some target SQL FKs permit cross-contract references | High | Add composite FKs/SQL triggers + app checks + adversarial tests |
-| Check execution has no sandbox | High, for untrusted use | Restrict v0 to trusted repos; no security claim |
-| Same OS account can spoof any CLI session | High, for hostile use | Explicit v0 limitation; daemon OS isolation later |
-| Acceptance commands could be modified inside repo | High | Store immutable check commands, fresh checkout, protected test reference/independent reviewer |
-| No direct automatic wake-up with CLI alone | Expected limitation | Judge polls inbox; future OpenCode plugin |
-| Requiring standalone Git commit may affect user workflow | Medium | Document and consider isolated task worktrees by default |
-| Lack of credential redaction in arbitrary stdout | High | Bound evidence, process allowlist, redact known patterns, warn operator |
-| Repo SHA-256 and long paths not fully tested | Medium | Test matrix before stable release |
-| No fallback for DB migration and file-store crash | High | Implement consistent backup/recovery |
-| Product name only partially checked | Medium | Trademark/domain clearance before publication |
+| Global role per agent / missing project & session identity | Resolved (M1) | Replaced by task-scoped assignments, projects, bindings, and sessions in `src/migrations.ts` |
+| Cross-contract / cross-task / self-review SQL constraints | Resolved (M2–M3) | Composite FKs + SQLite scope/immutability triggers (`guard_review_scope`, `guard_check_run_scope`, `guard_resolution_scope`, etc.) + `tests/schema_audit.py` |
+| Backup, restore, and DB/object integrity diagnostics | Resolved (M3) | `backup`, `restore --force`, `doctor`, `check recover` implemented and tested in `tests/recovery.test.ts` |
+| Secret redaction & bounded output in checks / adapter | Resolved (M3–M4) | Env allowlist + secret pattern redaction + head/tail truncation + `0700`/`0600` spill/object perms |
+| OpenCode live plugin wake-up | Resolved (M4) | Isolated OpenCode v2.6.7 `adapters/opencode/` V2 plugin verified; live `~/.config/opencode` untouched |
+| Product name clearance | Shortlisted (M5) | 6-candidate shortlist (`taut`, `kord`, `vow`, `weld`, `keel`, `cask`) collision-checked in `docs/CLI_NAMING.md`; trademark search & final rename pending user approval |
+| Check execution OS sandbox / same-OS-account spoofing | High (deferred) | Cooperative local-user trust boundary documented; untrusted repos / OS isolation require future daemon/sandbox |
+| Deferred tables (`task_dependencies`, `outbox`, `policies`) | Medium (deferred) | Intentionally deferred from Migrations 1–3 to avoid unused schema overhead |
+| Git SHA-256 & live Windows SSH test matrix | Medium (open) | Schema supports `sha256` OIDs; live SHA-256 repo + Windows SSH run not yet executed |
 
-## Decision log and review audit
+## Decision log (summary)
 
-- DEC-01: TypeScript+Bun, one language for native OpenCode and future dashboard.
-- DEC-02: CLI first; optional MCP/HTTP adapters later.
-- DEC-03: Small plain-text summaries by default, not JSON outputs.
-- DEC-04: SQLite WAL on Linux local disk; Windows via SSH command, not SMB DB writes.
-- DEC-05: Stable project identity separate from machine-specific Git repo path.
-- DEC-06: Task-scoped assignments/leases, not fixed agent roles.
-- DEC-07: Immutable contracts/plans/work/reviews and exact Git snapshot evidence.
-- DEC-08: Operator-controlled final delivery.
-- DEC-09: Cooperative local trust only until a protected daemon/sandbox exists.
-- DEC-10: Do not import or modify live OpenCode config until integration passes tests.
-- DEC-11: Product name "Meldrail" is provisional, not trademark-checked.
-- DEC-12: Build vertical slices only after design-level test assertions are concrete.
+- DEC-01..DEC-12 remain active: Bun 1.5 + TypeScript CLI-first core, SQLite WAL on local Linux disk, compact plain-text outputs, task-scoped assignments, immutable contracts/artifacts/reviews/snapshots, operator-only delivery, cooperative local trust boundary, and isolated OpenCode testing until user approves live wiring or final rename.

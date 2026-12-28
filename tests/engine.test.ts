@@ -796,7 +796,7 @@ test("v1 database migrates cleanly to v2 with online backup and preserves data",
     errorCode(() => new Store({ home }), "SCHEMA_MISMATCH");
 
     const out = dispatch(["migrate"], home);
-    expect(out).toBe("OK schema=2 from=1 applied=1");
+    expect(out).toBe("OK schema=3 from=1 applied=2");
     const files = readdirSync(home);
     expect(
       files.some((name) => name.startsWith("meldrail.sqlite.bak-v1-")),
@@ -810,7 +810,7 @@ test("v1 database migrates cleanly to v2 with online backup and preserves data",
     expect(legacy.paused).toBe(0);
     expect(legacy.current_contract_id).toBeNull();
     expect(engine.doctor()).toEqual({
-      schema: 2,
+      schema: 3,
       integrity: "ok",
       foreignKeyErrors: 0,
     });
@@ -819,7 +819,7 @@ test("v1 database migrates cleanly to v2 with online backup and preserves data",
         "SELECT count(*) AS count FROM events WHERE type='system.migrated'",
       )
       .get();
-    expect(migratedEvent?.count).toBe(1);
+    expect(migratedEvent?.count).toBe(2);
     engine.close();
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -1,45 +1,47 @@
 # Implementation handoff — resume here
-Date: 2026-12-28. Project: `~/Projects/agent-engine` (`Y:\Projects\agent-engine`). Provisional name **Meldrail** (`bit` rejected due to `bit.dev` collision; final 3–4 letter CLI name pending collision check + user approval).
+Date: 2026-12-28. Project: `~/Projects/agent-engine` (`Y:\Projects\agent-engine`). Provisional name **Meldrail** (`bit` rejected due to `bit.dev` collision; collision-checked 3–4 letter shortlist in `docs/CLI_NAMING.md`; no rename applied pending user approval).
 
 ## Verified checkpoints
 - **Baseline (`5585a59`):** Private GitHub repo `https://github.com/youssefvdel/agent-engine`, v0.1 CLI kernel.
 - **Step 1 — Foundation hardening (`eaf4015`):**
-  - Sequential migration runner (`MIGRATIONS[]`), checksum check across all applied migrations, `VACUUM INTO` backup before DDL, `meldrail migrate` command.
-  - Fixed `classify()` (`UNIQUE`/`PRIMARY KEY` → `ALREADY_EXISTS`, FK/CHECK/trigger → `CONSTRAINT_VIOLATION`).
-  - Monotonic `lease_epoch` per `(task_id, role)`; rejected multiple live roles per `(task_id, session_id)`; optional `--role` on `next`/`heartbeat`.
-  - Terminal-stage guards on `claim()`/`revoke()`; `sessions.last_seen_at` updated on mutations; `heartbeat()` no longer spams `events`.
-  - Persisted random `machine-id` and `--git-common-dir` canonical repo identity (detects linked Git worktrees).
-  - Full-body `inbox show` (preserves newlines, strips forbidden control chars), keyset cursor pagination (`--cursor`, `MORE cursor=...`).
-  - Lifecycle commands: `agent enable/disable`, `session close`, `task release`, `task cancel`.
-  - Replay-before-auth ordering in `send()` so committed replays succeed after recipient close / lease expiry.
-  - Fixed `AssignmentRow.lease_expires_at: string`.
-  - Gates passed: `bun check`, `bun lint --type-aware --max-warnings 0`, `bun fmt --check`, **23 pass / 0 fail (101 assertions)**, `schema_audit.py` (35/35, 29 tables), compiled `dist/meldrail`, `cli_smoke.sh` (loser exit=5 on race + lifecycle).
+  - Sequential migration runner (`MIGRATIONS[]`), checksum check, `VACUUM INTO` backup before DDL, `meldrail migrate`.
+  - Monotonic `lease_epoch`, single live role per `(task_id, session_id)`, lifecycle commands, keyset cursor pagination, replay-before-auth `send()`, persisted `machine-id`, canonical `--git-common-dir`.
+- **Step 2 — Contract slice (`4d1529b`, Migration 2):**
+  - `tasks.lane` (`patch` | `feature`), `tasks.paused`, `task pause/resume`, typed `contract_drafts`, immutable `contracts` / `requirements` / `acceptance_checks` / `check_requirements`, `contract start/req/check/seal/show`, `--revise`, `task next` contract guidance.
+- **Step 3 — Patch lane, detached check runner, & recovery (`src/patch_workflow.ts`, `src/checks.ts`, `src/git.ts`, `src/objects.ts`, `src/recovery.ts`, Migration 3):**
+  - Clean-Git commit/tree `snapshots`, `work submit`, detached clean-worktree `check run` (argv-only, env allowlist, PGID timeout kill, secret redaction, content-addressed `objects/`), `check list/show/recover`, `evidence show`.
+  - Independent `agent_id` `review show/finding add/finding resolve/approve/reject` with SQLite triggers blocking self-review and stale snapshots, plus `task deliver`.
+  - `backup` (`VACUUM INTO` + manifest), `restore --force` (verifies DB + objects + cleans stale WAL/SHM), `doctor` (integrity, FKs, objects, repos, perms, stale runs).
+- **Step 4 — Feature lane (`src/feature_workflow.ts`):**
+  - `research add/submit`, `plan step add/list/submit/show`, mandatory requirement coverage enforcement, plan/work rejection & finding resolution repair loops, contract revision invalidation.
+- **Step 5 — OpenCode v2.6.7 adapter (`adapters/opencode/index.ts`, `adapters/opencode/shaping.ts`):**
+  - Live V2 plugin (`default export { id, setup() }`) registering 7 `meldrail_*` tools + `execute.after` CR collapse/secret redaction/1+2 third spill shaping + read-only tool/cached-prefix guards.
+  - Verified against isolated `opencode serve` v2.6.7 without touching `~/.config/opencode`.
+- **Step 6 — Benchmark, naming shortlist, & doc sync:**
+  - `scripts/benchmark.ts` + `docs/BENCHMARK.md`: measured 98.3% (patch) / 96.5% (feature) payload byte reduction vs baseline 7-YAML set (`112,523 B`), 21–29 ms warm CLI median latency, `task next` <=4 lines / <=335 B, and 8/8 (100%) adversarial defect gates blocked.
+  - `docs/CLI_NAMING.md`: collision-checked 6-candidate shortlist (`taut`, `kord`, `vow`, `weld`, `keel`, `cask`; rejected `takt`, `moor`, `rail`, `bit`).
+  - Doc sync across `README.md`, `docs/NEXT.md`, `docs/TRACEABILITY.md`.
 
 ## Approved architecture decisions (D1–D8)
-- **D1:** 2 repos (`agent-engine` code + future adapter; `~/.config/opencode` live personal config kept separate); archive `agent-design` after migrating useful references. Never edit `~/.config/opencode` or `~/Projects/agent-design` without explicit authorization.
+- **D1:** 2 repos (`agent-engine` code + adapter; `~/.config/opencode` live personal config kept separate); never edit `~/.config/opencode` or `~/Projects/agent-design` without explicit authorization.
 - **D2:** Two explicit task lanes (`patch` | `feature`). `patch` skips `researching`/`planning`/`plan_review`.
-- **D3:** `src/cli.ts` grammar is canonical (`--to` target, `--session` caller, `task next`, `inbox show`, compact text default, opt-in `--format=json` later).
+- **D3:** `src/cli.ts` grammar is canonical (`--to` target, `--session` caller, `task next`, `inbox show`, compact text default).
 - **D4:** Single versioned migration runner (`MIGRATIONS[]`), incremental vertical slices only.
-- **D5:** Slice 2 (Contracts) adds only `tasks.lane`/`tasks.paused` + typed `contract_drafts`, `contract_draft_reqs`, `contract_draft_checks`, `contracts`, `requirements`, `acceptance_checks`, `check_requirements`. Defer `outbox`, `policies`, `task_dependencies`, `objects`, `context`/`handoff` artifacts.
-- **D6:** Keep `UNIQUE(task_id, role) WHERE status IN ('offered','active')`, `lease_expires_at NOT NULL`, monotonic `lease_epoch`, single live role per `(task_id, session_id)`.
-- **D7:** Canonical `git_common_dir` + persisted `machine-id`; future check runner executes in detached clean temp worktree at `commit_oid`.
+- **D5:** Migrations 1–3 implemented (`installation` through `idempotency_records`). Deferred: `outbox`, `policies`, `task_dependencies`, persistent daemon, HTTP/MCP adapters, dashboard.
+- **D6:** `UNIQUE(task_id, role) WHERE status IN ('offered','active')`, `lease_expires_at NOT NULL`, monotonic `lease_epoch`, single live role per `(task_id, session_id)`.
+- **D7:** Canonical `git_common_dir` + persisted `machine-id`; check runner executes in detached clean temp worktree at `commit_oid`.
 - **D8:** Lifecycle + cursor pagination + heartbeat event hygiene + full `inbox show`.
 
-## Execution order
-1. ~~Git init + baseline (`5585a59`) + foundation hardening (`eaf4015`)~~
-2. ~~Doc sync to D1–D8~~
-3. **Contract slice (Migration 2)** — *next*: typed contract drafts, requirements, argv acceptance checks, atomic seal, `tasks.lane` + `tasks.paused`, `task pause/resume`, `task next` guidance for contracts, migration v1→v2 upgrade test + `bun:sqlite` schema trigger audit.
-4. Patch-lane vertical slice (Git snapshot + work submit + detached clean-worktree check runner + independent `agent_id` work review + verified + operator deliver).
-5. Feature-lane vertical slice (research + plan + independent plan review).
-6. OpenCode v2.6.7 native adapter (live-probed V2 API only: `default export {id, setup()}`; never touch tool messages; never inject dynamic timestamps into cached prefix).
-7. Final CLI name selection (collision-check 3–4 letter shortlist) & rename.
-8. Final end-to-end audit + benchmark vs baseline YAML workflow.
+## Next decisions / deferred backlog
+1. **User CLI name selection:** Choose from [`docs/CLI_NAMING.md`](CLI_NAMING.md) (`taut`, `kord`, `vow`, etc.) and run dedicated rename pass if approved.
+2. **Deferred features (only after user sign-off):** `task_dependencies`, `policies`, `outbox` delivery worker, optional `--format=json`, persistent daemon / OS-account isolation, MCP server, dashboard, and live `~/.config/opencode` plugin wiring.
 
 ## Mandatory gates (Bun 1.5 at `~/.bun/bin/bun`)
 - `~/.bun/bin/bun check --no-script`
-- `~/.bun/bin/bun lint --no-script --type-aware --max-warnings 0 src tests`
-- `~/.bun/bin/bun fmt --check src tests`
+- `~/.bun/bin/bun lint --no-script --type-aware --max-warnings 0 src tests scripts/benchmark.ts`
+- `~/.bun/bin/bun fmt --check src tests scripts/benchmark.ts`
 - `~/.bun/bin/bun test`
 - `python3 tests/schema_audit.py`
 - `PATH="$HOME/.bun/bin:$PATH" ~/.bun/bin/bun run build`
 - `bash tests/cli_smoke.sh`
+- `~/.bun/bin/bun run scripts/benchmark.ts`

@@ -270,9 +270,395 @@ BEGIN
 END;
 `;
 
+export const MIGRATION_3_WORKFLOW = `
+CREATE TABLE snapshots (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  repository_binding_id TEXT NOT NULL REFERENCES repository_bindings(id) ON DELETE RESTRICT,
+  commit_oid TEXT NOT NULL,
+  tree_oid TEXT NOT NULL,
+  object_format TEXT NOT NULL CHECK(object_format IN ('sha1','sha256')),
+  source_ref TEXT,
+  git_status_sha256 TEXT NOT NULL CHECK(length(git_status_sha256)=64),
+  captured_at TEXT NOT NULL,
+  UNIQUE(task_id, id),
+  CHECK((object_format='sha1' AND length(commit_oid)=40 AND length(tree_oid)=40) OR
+        (object_format='sha256' AND length(commit_oid)=64 AND length(tree_oid)=64))
+) STRICT;
+CREATE INDEX ix_snapshots_task_commit ON snapshots(task_id, commit_oid);
+
+CREATE TABLE artifacts (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL CHECK(kind IN ('research','plan','work')),
+  revision INTEGER NOT NULL CHECK(revision>=1),
+  contract_id TEXT NOT NULL REFERENCES contracts(id) ON DELETE RESTRICT,
+  plan_artifact_id TEXT REFERENCES artifacts(id) ON DELETE RESTRICT,
+  snapshot_id TEXT REFERENCES snapshots(id) ON DELETE RESTRICT,
+  created_by_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  summary TEXT NOT NULL CHECK(length(summary) BETWEEN 1 AND 2000),
+  body_json TEXT NOT NULL CHECK(json_valid(body_json) AND json_type(body_json)='object'),
+  body_sha256 TEXT NOT NULL CHECK(length(body_sha256)=64),
+  created_at TEXT NOT NULL,
+  UNIQUE(task_id, kind, revision),
+  UNIQUE(task_id, id),
+  FOREIGN KEY(task_id, plan_artifact_id) REFERENCES artifacts(task_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY(task_id, snapshot_id) REFERENCES snapshots(task_id, id) ON DELETE RESTRICT,
+  CHECK((kind='work' AND snapshot_id IS NOT NULL) OR
+        (kind<>'work' AND snapshot_id IS NULL AND plan_artifact_id IS NULL))
+) STRICT;
+CREATE INDEX ix_artifacts_task_kind_rev ON artifacts(task_id, kind, revision DESC);
+
+ALTER TABLE tasks ADD COLUMN current_plan_id TEXT REFERENCES artifacts(id) ON DELETE RESTRICT;
+ALTER TABLE tasks ADD COLUMN current_work_id TEXT REFERENCES artifacts(id) ON DELETE RESTRICT;
+
+CREATE TABLE research_drafts (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  owner_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  contract_id TEXT NOT NULL REFERENCES contracts(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'editing' CHECK(status IN ('editing','sealed','abandoned')),
+  version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX ux_one_active_research_draft ON research_drafts(task_id)
+ WHERE status='editing';
+
+CREATE TABLE research_draft_items (
+  draft_id TEXT NOT NULL REFERENCES research_drafts(id) ON DELETE CASCADE,
+  item_key TEXT NOT NULL CHECK(length(item_key) BETWEEN 1 AND 40),
+  source TEXT NOT NULL CHECK(length(source) BETWEEN 1 AND 500),
+  summary TEXT NOT NULL CHECK(length(summary) BETWEEN 1 AND 4000),
+  req_key TEXT CHECK(req_key IS NULL OR length(req_key) BETWEEN 1 AND 40),
+  PRIMARY KEY(draft_id, item_key)
+) STRICT;
+
+CREATE TABLE plan_drafts (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  owner_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  contract_id TEXT NOT NULL REFERENCES contracts(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'editing' CHECK(status IN ('editing','sealed','abandoned')),
+  version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX ux_one_active_plan_draft ON plan_drafts(task_id)
+ WHERE status='editing';
+
+CREATE TABLE plan_draft_steps (
+  draft_id TEXT NOT NULL REFERENCES plan_drafts(id) ON DELETE CASCADE,
+  step_key TEXT NOT NULL CHECK(length(step_key) BETWEEN 1 AND 40),
+  sort_order INTEGER NOT NULL CHECK(sort_order>=1),
+  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
+  detail TEXT NOT NULL CHECK(length(detail) BETWEEN 1 AND 4000),
+  req_keys_json TEXT NOT NULL CHECK(json_valid(req_keys_json) AND json_type(req_keys_json)='array' AND length(req_keys_json)<=2048),
+  PRIMARY KEY(draft_id, step_key)
+) STRICT;
+
+CREATE TABLE artifact_requirements (
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE RESTRICT,
+  requirement_id TEXT NOT NULL REFERENCES requirements(id) ON DELETE RESTRICT,
+  relation TEXT NOT NULL CHECK(relation IN ('addresses','implements','evidences')),
+  PRIMARY KEY(artifact_id, requirement_id, relation)
+) STRICT;
+
+CREATE TABLE objects (
+  sha256 TEXT NOT NULL PRIMARY KEY CHECK(length(sha256)=64),
+  byte_size INTEGER NOT NULL CHECK(byte_size>=0),
+  media_type TEXT NOT NULL CHECK(length(media_type) BETWEEN 1 AND 100),
+  logical_relative_path TEXT NOT NULL UNIQUE,
+  redacted INTEGER NOT NULL DEFAULT 1 CHECK(redacted IN (0,1)),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE check_runs (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  work_artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE RESTRICT,
+  check_id TEXT NOT NULL REFERENCES acceptance_checks(id) ON DELETE RESTRICT,
+  contract_id TEXT NOT NULL REFERENCES contracts(id) ON DELETE RESTRICT,
+  snapshot_id TEXT NOT NULL REFERENCES snapshots(id) ON DELETE RESTRICT,
+  initiated_by_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL CHECK(status IN ('queued','running','passed','failed','timed_out','infra_error','canceled')),
+  attempt INTEGER NOT NULL CHECK(attempt>=1),
+  lease_epoch INTEGER NOT NULL DEFAULT 1 CHECK(lease_epoch>=1),
+  lease_expires_at TEXT,
+  command_sha256 TEXT NOT NULL CHECK(length(command_sha256)=64),
+  environment_sha256 TEXT NOT NULL CHECK(length(environment_sha256)=64),
+  exit_code INTEGER,
+  duration_ms INTEGER CHECK(duration_ms IS NULL OR duration_ms>=0),
+  stdout_sha256 TEXT REFERENCES objects(sha256) ON DELETE RESTRICT,
+  stderr_sha256 TEXT REFERENCES objects(sha256) ON DELETE RESTRICT,
+  error_code TEXT,
+  summary TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  UNIQUE(work_artifact_id, check_id, attempt),
+  CHECK(status<>'running' OR (started_at IS NOT NULL AND lease_expires_at IS NOT NULL)),
+  CHECK(status NOT IN ('passed','failed') OR (exit_code IS NOT NULL AND finished_at IS NOT NULL)),
+  CHECK(status IN ('queued','running') OR finished_at IS NOT NULL),
+  FOREIGN KEY(task_id, snapshot_id) REFERENCES snapshots(task_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY(task_id, work_artifact_id) REFERENCES artifacts(task_id, id) ON DELETE RESTRICT
+) STRICT;
+CREATE INDEX ix_check_runs_work_check ON check_runs(work_artifact_id, check_id, attempt DESC);
+CREATE INDEX ix_check_runs_snapshot_status ON check_runs(snapshot_id, status, check_id);
+
+CREATE TABLE review_draft_findings (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE RESTRICT,
+  reviewer_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  severity TEXT NOT NULL CHECK(severity IN ('blocker','major','minor','info')),
+  requirement_id TEXT REFERENCES requirements(id) ON DELETE RESTRICT,
+  description TEXT NOT NULL CHECK(length(description) BETWEEN 1 AND 4000),
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','committed','discarded')),
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(task_id, artifact_id) REFERENCES artifacts(task_id, id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE reviews (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE RESTRICT,
+  reviewer_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  reviewer_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE RESTRICT,
+  verdict TEXT NOT NULL CHECK(verdict IN ('approve','reject')),
+  note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 4000),
+  artifact_sha256 TEXT NOT NULL CHECK(length(artifact_sha256)=64),
+  snapshot_id TEXT REFERENCES snapshots(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL,
+  UNIQUE(artifact_id, reviewer_agent_id),
+  FOREIGN KEY(task_id, artifact_id) REFERENCES artifacts(task_id, id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE findings (
+  id TEXT NOT NULL PRIMARY KEY,
+  review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE RESTRICT,
+  severity TEXT NOT NULL CHECK(severity IN ('blocker','major','minor','info')),
+  requirement_id TEXT REFERENCES requirements(id) ON DELETE RESTRICT,
+  description TEXT NOT NULL CHECK(length(description) BETWEEN 1 AND 4000),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE finding_resolutions (
+  finding_id TEXT NOT NULL REFERENCES findings(id) ON DELETE RESTRICT,
+  resolving_artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE RESTRICT,
+  resolution TEXT NOT NULL CHECK(resolution IN ('fixed','not_reproducible','accepted_risk')),
+  explanation TEXT NOT NULL CHECK(length(explanation) BETWEEN 1 AND 2000),
+  resolved_by_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(finding_id, resolving_artifact_id)
+) STRICT;
+
+CREATE TABLE delivery_records (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  work_artifact_id TEXT REFERENCES artifacts(id) ON DELETE RESTRICT,
+  delivered_by_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL CHECK(kind IN ('handoff','merge','deploy')),
+  target_ref TEXT NOT NULL CHECK(length(target_ref) BETWEEN 1 AND 500),
+  commit_oid TEXT CHECK(commit_oid IS NULL OR length(commit_oid) IN (40,64)),
+  note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 2000),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE idempotency_records (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  operation TEXT NOT NULL CHECK(length(operation) BETWEEN 1 AND 80),
+  idempotency_key TEXT NOT NULL CHECK(length(idempotency_key) BETWEEN 1 AND 120),
+  input_sha256 TEXT NOT NULL CHECK(length(input_sha256)=64),
+  output_text TEXT NOT NULL CHECK(length(output_text)<=16000),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(session_id, operation, idempotency_key)
+) STRICT;
+
+-- Scope triggers
+CREATE TRIGGER guard_snapshot_project_scope BEFORE INSERT ON snapshots
+WHEN (SELECT project_id FROM repository_bindings WHERE id=NEW.repository_binding_id)
+     IS NOT (SELECT project_id FROM tasks WHERE id=NEW.task_id)
+BEGIN SELECT RAISE(ABORT,'snapshot binding belongs to different project'); END;
+
+CREATE TRIGGER guard_artifact_contract_scope BEFORE INSERT ON artifacts
+WHEN (SELECT task_id FROM contracts WHERE id=NEW.contract_id) IS NOT NEW.task_id
+BEGIN SELECT RAISE(ABORT,'artifact contract belongs to different task'); END;
+
+CREATE TRIGGER guard_artifact_plan_kind BEFORE INSERT ON artifacts
+WHEN NEW.plan_artifact_id IS NOT NULL
+ AND NOT EXISTS (
+   SELECT 1 FROM artifacts
+   WHERE id=NEW.plan_artifact_id AND task_id=NEW.task_id AND contract_id=NEW.contract_id AND kind='plan'
+ )
+BEGIN SELECT RAISE(ABORT,'plan_artifact_id must reference a plan on the same task and contract'); END;
+
+CREATE TRIGGER guard_work_requires_plan_for_feature BEFORE INSERT ON artifacts
+WHEN NEW.kind='work' AND NEW.plan_artifact_id IS NULL
+ AND (SELECT lane FROM tasks WHERE id=NEW.task_id) IS NOT 'patch'
+BEGIN SELECT RAISE(ABORT,'feature-lane work artifact requires plan_artifact_id'); END;
+
+CREATE TRIGGER guard_task_insert_plan_scope BEFORE INSERT ON tasks
+WHEN NEW.current_plan_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM artifacts WHERE id=NEW.current_plan_id AND task_id=NEW.id AND kind='plan')
+BEGIN SELECT RAISE(ABORT,'current_plan_id must reference a plan artifact for this task'); END;
+
+CREATE TRIGGER guard_task_plan_scope BEFORE UPDATE OF current_plan_id ON tasks
+WHEN NEW.current_plan_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM artifacts WHERE id=NEW.current_plan_id AND task_id=NEW.id AND kind='plan')
+BEGIN SELECT RAISE(ABORT,'current_plan_id must reference a plan artifact for this task'); END;
+
+CREATE TRIGGER guard_task_insert_work_scope BEFORE INSERT ON tasks
+WHEN NEW.current_work_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM artifacts WHERE id=NEW.current_work_id AND task_id=NEW.id AND kind='work')
+BEGIN SELECT RAISE(ABORT,'current_work_id must reference a work artifact for this task'); END;
+
+CREATE TRIGGER guard_task_work_scope BEFORE UPDATE OF current_work_id ON tasks
+WHEN NEW.current_work_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM artifacts WHERE id=NEW.current_work_id AND task_id=NEW.id AND kind='work')
+BEGIN SELECT RAISE(ABORT,'current_work_id must reference a work artifact for this task'); END;
+
+CREATE TRIGGER guard_research_draft_scope BEFORE INSERT ON research_drafts
+WHEN (SELECT task_id FROM contracts WHERE id=NEW.contract_id) IS NOT NEW.task_id
+BEGIN SELECT RAISE(ABORT,'research draft contract belongs to different task'); END;
+
+CREATE TRIGGER guard_plan_draft_scope BEFORE INSERT ON plan_drafts
+WHEN (SELECT task_id FROM contracts WHERE id=NEW.contract_id) IS NOT NEW.task_id
+BEGIN SELECT RAISE(ABORT,'plan draft contract belongs to different task'); END;
+
+CREATE TRIGGER guard_artifact_req_same_contract BEFORE INSERT ON artifact_requirements
+WHEN (SELECT contract_id FROM artifacts WHERE id=NEW.artifact_id)
+     IS NOT (SELECT contract_id FROM requirements WHERE id=NEW.requirement_id)
+BEGIN SELECT RAISE(ABORT,'artifact requirement belongs to different contract'); END;
+
+CREATE TRIGGER guard_check_run_scope BEFORE INSERT ON check_runs
+WHEN NOT EXISTS (
+  SELECT 1 FROM acceptance_checks ac
+  JOIN artifacts a ON a.id=NEW.work_artifact_id
+  WHERE ac.id=NEW.check_id
+    AND ac.contract_id=NEW.contract_id
+    AND a.task_id=NEW.task_id
+    AND a.kind='work'
+    AND a.contract_id=NEW.contract_id
+    AND a.snapshot_id=NEW.snapshot_id
+)
+BEGIN SELECT RAISE(ABORT,'check_run scope mismatch across task, contract, work, or snapshot'); END;
+
+CREATE TRIGGER guard_review_scope BEFORE INSERT ON reviews
+WHEN NEW.artifact_sha256 IS NOT (SELECT body_sha256 FROM artifacts WHERE id=NEW.artifact_id)
+  OR NEW.snapshot_id IS NOT (SELECT snapshot_id FROM artifacts WHERE id=NEW.artifact_id)
+  OR (SELECT agent_id FROM sessions WHERE id=NEW.reviewer_session_id) IS NOT NEW.reviewer_agent_id
+  OR NEW.reviewer_agent_id IS (SELECT agent_id FROM sessions WHERE id=(SELECT created_by_session_id FROM artifacts WHERE id=NEW.artifact_id))
+BEGIN SELECT RAISE(ABORT,'invalid review hash, snapshot, session agent, or self-review'); END;
+
+CREATE TRIGGER guard_finding_req_scope BEFORE INSERT ON findings
+WHEN NEW.requirement_id IS NOT NULL
+ AND (SELECT contract_id FROM requirements WHERE id=NEW.requirement_id)
+     IS NOT (SELECT a.contract_id FROM reviews r JOIN artifacts a ON a.id=r.artifact_id WHERE r.id=NEW.review_id)
+BEGIN SELECT RAISE(ABORT,'finding requirement belongs to different contract'); END;
+
+CREATE TRIGGER guard_review_draft_finding_req_scope BEFORE INSERT ON review_draft_findings
+WHEN NEW.requirement_id IS NOT NULL
+ AND (SELECT contract_id FROM requirements WHERE id=NEW.requirement_id)
+     IS NOT (SELECT contract_id FROM artifacts WHERE id=NEW.artifact_id)
+BEGIN SELECT RAISE(ABORT,'draft finding requirement belongs to different contract'); END;
+
+CREATE TRIGGER guard_resolution_scope BEFORE INSERT ON finding_resolutions
+WHEN NOT EXISTS (
+  SELECT 1
+  FROM findings f
+  JOIN reviews r ON r.id=f.review_id
+  JOIN artifacts old_a ON old_a.id=r.artifact_id
+  JOIN artifacts new_a ON new_a.id=NEW.resolving_artifact_id
+  WHERE f.id=NEW.finding_id
+    AND new_a.task_id=old_a.task_id
+    AND new_a.kind=old_a.kind
+    AND new_a.contract_id=old_a.contract_id
+    AND new_a.revision > old_a.revision
+)
+BEGIN SELECT RAISE(ABORT,'resolving artifact must be a newer revision on same task, kind, and contract'); END;
+
+CREATE TRIGGER guard_delivery_verified_task BEFORE INSERT ON delivery_records
+WHEN (SELECT stage FROM tasks WHERE id=NEW.task_id) IS NOT 'verified'
+  OR (NEW.work_artifact_id IS NOT NULL AND NEW.work_artifact_id IS NOT (SELECT current_work_id FROM tasks WHERE id=NEW.task_id))
+BEGIN SELECT RAISE(ABORT,'delivery requires verified task and matching current_work_id'); END;
+
+-- Draft & state-transition triggers
+CREATE TRIGGER guard_research_draft_update BEFORE UPDATE ON research_drafts
+BEGIN
+  SELECT RAISE(ABORT,'sealed or abandoned draft is immutable') WHERE OLD.status IN ('sealed','abandoned');
+  SELECT RAISE(ABORT,'immutable draft identity') WHERE NEW.id<>OLD.id OR NEW.task_id<>OLD.task_id OR NEW.owner_session_id<>OLD.owner_session_id OR NEW.contract_id<>OLD.contract_id;
+END;
+CREATE TRIGGER guard_research_draft_item_insert BEFORE INSERT ON research_draft_items
+WHEN (SELECT status FROM research_drafts WHERE id=NEW.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_research_draft_item_update BEFORE UPDATE ON research_draft_items
+WHEN (SELECT status FROM research_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_research_draft_item_delete BEFORE DELETE ON research_draft_items
+WHEN (SELECT status FROM research_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+
+CREATE TRIGGER guard_plan_draft_update BEFORE UPDATE ON plan_drafts
+BEGIN
+  SELECT RAISE(ABORT,'sealed or abandoned draft is immutable') WHERE OLD.status IN ('sealed','abandoned');
+  SELECT RAISE(ABORT,'immutable draft identity') WHERE NEW.id<>OLD.id OR NEW.task_id<>OLD.task_id OR NEW.owner_session_id<>OLD.owner_session_id OR NEW.contract_id<>OLD.contract_id;
+END;
+CREATE TRIGGER guard_plan_draft_step_insert BEFORE INSERT ON plan_draft_steps
+WHEN (SELECT status FROM plan_drafts WHERE id=NEW.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_plan_draft_step_update BEFORE UPDATE ON plan_draft_steps
+WHEN (SELECT status FROM plan_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_plan_draft_step_delete BEFORE DELETE ON plan_draft_steps
+WHEN (SELECT status FROM plan_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+
+CREATE TRIGGER guard_review_draft_finding_update BEFORE UPDATE ON review_draft_findings
+BEGIN
+  SELECT RAISE(ABORT,'committed or discarded draft finding is immutable') WHERE OLD.status IN ('committed','discarded');
+  SELECT RAISE(ABORT,'immutable draft finding identity') WHERE NEW.id<>OLD.id OR NEW.task_id<>OLD.task_id OR NEW.artifact_id<>OLD.artifact_id OR NEW.reviewer_session_id<>OLD.reviewer_session_id;
+END;
+
+CREATE TRIGGER guard_check_run_transition BEFORE UPDATE ON check_runs
+BEGIN
+  SELECT RAISE(ABORT,'terminal check_run is immutable')
+   WHERE OLD.status IN ('passed','failed','timed_out','infra_error','canceled');
+  SELECT RAISE(ABORT,'running check_run cannot revert to queued')
+   WHERE OLD.status='running' AND NEW.status='queued';
+  SELECT RAISE(ABORT,'immutable check_run identity')
+   WHERE NEW.id<>OLD.id OR NEW.task_id<>OLD.task_id OR NEW.work_artifact_id<>OLD.work_artifact_id
+      OR NEW.check_id<>OLD.check_id OR NEW.contract_id<>OLD.contract_id OR NEW.snapshot_id<>OLD.snapshot_id
+      OR NEW.attempt<>OLD.attempt OR NEW.command_sha256<>OLD.command_sha256
+      OR (OLD.status<>'queued' AND NEW.environment_sha256<>OLD.environment_sha256);
+END;
+
+-- Immutability triggers
+CREATE TRIGGER immutable_snapshot_update BEFORE UPDATE ON snapshots BEGIN SELECT RAISE(ABORT,'immutable snapshot'); END;
+CREATE TRIGGER immutable_snapshot_delete BEFORE DELETE ON snapshots BEGIN SELECT RAISE(ABORT,'immutable snapshot'); END;
+CREATE TRIGGER immutable_artifact_update BEFORE UPDATE ON artifacts BEGIN SELECT RAISE(ABORT,'immutable artifact'); END;
+CREATE TRIGGER immutable_artifact_delete BEFORE DELETE ON artifacts BEGIN SELECT RAISE(ABORT,'immutable artifact'); END;
+CREATE TRIGGER immutable_artifact_req_update BEFORE UPDATE ON artifact_requirements BEGIN SELECT RAISE(ABORT,'immutable artifact requirement'); END;
+CREATE TRIGGER immutable_artifact_req_delete BEFORE DELETE ON artifact_requirements BEGIN SELECT RAISE(ABORT,'immutable artifact requirement'); END;
+CREATE TRIGGER immutable_object_update BEFORE UPDATE ON objects BEGIN SELECT RAISE(ABORT,'immutable object'); END;
+CREATE TRIGGER immutable_object_delete BEFORE DELETE ON objects BEGIN SELECT RAISE(ABORT,'immutable object'); END;
+CREATE TRIGGER immutable_check_run_delete BEFORE DELETE ON check_runs BEGIN SELECT RAISE(ABORT,'immutable check run'); END;
+CREATE TRIGGER immutable_review_update BEFORE UPDATE ON reviews BEGIN SELECT RAISE(ABORT,'immutable review'); END;
+CREATE TRIGGER immutable_review_delete BEFORE DELETE ON reviews BEGIN SELECT RAISE(ABORT,'immutable review'); END;
+CREATE TRIGGER immutable_finding_update BEFORE UPDATE ON findings BEGIN SELECT RAISE(ABORT,'immutable finding'); END;
+CREATE TRIGGER immutable_finding_delete BEFORE DELETE ON findings BEGIN SELECT RAISE(ABORT,'immutable finding'); END;
+CREATE TRIGGER immutable_resolution_update BEFORE UPDATE ON finding_resolutions BEGIN SELECT RAISE(ABORT,'immutable finding resolution'); END;
+CREATE TRIGGER immutable_resolution_delete BEFORE DELETE ON finding_resolutions BEGIN SELECT RAISE(ABORT,'immutable finding resolution'); END;
+CREATE TRIGGER immutable_delivery_update BEFORE UPDATE ON delivery_records BEGIN SELECT RAISE(ABORT,'immutable delivery record'); END;
+CREATE TRIGGER immutable_delivery_delete BEFORE DELETE ON delivery_records BEGIN SELECT RAISE(ABORT,'immutable delivery record'); END;
+CREATE TRIGGER immutable_idempotency_update BEFORE UPDATE ON idempotency_records BEGIN SELECT RAISE(ABORT,'immutable idempotency record'); END;
+CREATE TRIGGER immutable_idempotency_delete BEFORE DELETE ON idempotency_records BEGIN SELECT RAISE(ABORT,'immutable idempotency record'); END;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "foundation", sql: INITIAL_SCHEMA },
   { version: 2, name: "contracts", sql: MIGRATION_2_CONTRACTS },
+  { version: 3, name: "workflow", sql: MIGRATION_3_WORKFLOW },
 ];
 
 export const SCHEMA_VERSION: number =
