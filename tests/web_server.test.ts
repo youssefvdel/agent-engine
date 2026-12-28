@@ -159,6 +159,19 @@ test("handleWebRequest serves overview, project, task, evidence, and static asse
   );
   expect(badEv.status).toBe(400);
 
+  const bySlugAndNum = handleWebRequest(
+    f.store,
+    f.webDir,
+    new Request("http://127.0.0.1/api/projects/sample/tasks/1"),
+  );
+  expect(bySlugAndNum.status).toBe(200);
+  const sn = (await bySlugAndNum.json()) as {
+    task: { id: string; number: number; project_slug: string };
+  };
+  expect(sn.task.id).toBe(task.id);
+  expect(sn.task.number).toBe(1);
+  expect(sn.task.project_slug).toBe("sample");
+
   const missingTask = handleWebRequest(
     f.store,
     f.webDir,

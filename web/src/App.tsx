@@ -65,56 +65,48 @@ function sessionDisplayName(
 }
 
 interface Route {
-  projectId: string | null;
-  taskId: string | null;
+  repoSlug: string | null;
+  taskRef: string | null;
   tab: RepoTab;
 }
 
-function parseHash(): Route {
-  const raw = window.location.hash.replace(/^#\/?/, "");
-  const parts = raw.split("/").filter(Boolean);
-  if (parts[0] === "repo" && parts[1]) {
-    const projectId = decodeURIComponent(parts[1]);
-    if (parts[2] === "task" && parts[3]) {
-      return {
-        projectId,
-        taskId: decodeURIComponent(parts[3]),
-        tab: "tasks",
-      };
-    }
-    const maybeTab = parts[2] as RepoTab | undefined;
-    const validTabs: RepoTab[] = [
-      "tasks",
-      "waves",
-      "inbox",
-      "agents",
-      "activity",
-    ];
-    return {
-      projectId,
-      taskId: null,
-      tab: maybeTab && validTabs.includes(maybeTab) ? maybeTab : "tasks",
-    };
+function parseLocation(): Route {
+  const parts = window.location.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((p) => decodeURIComponent(p));
+  if (parts.length === 0) {
+    return { repoSlug: null, taskRef: null, tab: "tasks" };
   }
-  return { projectId: null, taskId: null, tab: "tasks" };
+  const repoSlug = parts[0]!;
+  const section = parts[1];
+  if (!section || section === "tasks") {
+    if (parts[2]) {
+      return { repoSlug, taskRef: parts[2], tab: "tasks" };
+    }
+    return { repoSlug, taskRef: null, tab: "tasks" };
+  }
+  if (
+    section === "waves" ||
+    section === "inbox" ||
+    section === "agents" ||
+    section === "activity"
+  ) {
+    return { repoSlug, taskRef: null, tab: section };
+  }
+  return { repoSlug, taskRef: null, tab: "tasks" };
 }
 
-function setHashRoute(route: Route) {
-  if (!route.projectId) {
-    window.location.hash = "#/";
-    return;
-  }
-  const p = encodeURIComponent(route.projectId);
-  if (route.taskId) {
-    window.location.hash = `#/repo/${p}/task/${encodeURIComponent(route.taskId)}`;
-    return;
-  }
-  window.location.hash =
-    route.tab === "tasks" ? `#/repo/${p}` : `#/repo/${p}/${route.tab}`;
+function routePath(route: Route): string {
+  if (!route.repoSlug) return "/";
+  const r = encodeURIComponent(route.repoSlug);
+  if (route.taskRef) return `/${r}/tasks/${encodeURIComponent(route.taskRef)}`;
+  if (route.tab === "tasks") return `/${r}`;
+  return `/${r}/${route.tab}`;
 }
 
 export function App() {
-  const [route, setRoute] = useState<Route>(() => parseHash());
+  const [route, setRoute] = useState<Route>(() => parseLocation());
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [projectDetail, setProjectDetail] =
     useState<ProjectDetailResponse | null>(null);
@@ -128,14 +120,18 @@ export function App() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const navigate = useCallback((next: Route) => {
-    setHashRoute(next);
+    const target = routePath(next);
+    if (window.location.pathname !== target) {
+      window.history.pushState(null, "", target);
+    }
     setRoute(next);
+    window.scrollTo({ top: 0 });
   }, []);
 
   useEffect(() => {
-    const onHash = () => setRoute(parseHash());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    const onPop = () => setRoute(parseLocation());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
   const loadData = useCallback(async () => {
@@ -147,11 +143,11 @@ export function App() {
       setOverview(ov);
       setError(null);
 
-      if (route.projectId) {
+      if (route.repoSlug) {
         const prRes = await fetch(
-          `/api/projects/${encodeURIComponent(route.projectId)}`,
+          `/api/projects/${encodeURIComponent(route.repoSlug)}`,
         );
-        if (!prRes.ok) throw new Error(`Project HTTP ${prRes.status}`);
+        if (!prRes.ok) throw new Error(`Repository HTTP ${prRes.status}`);
         const pr = (await prRes.json()) as ProjectDetailResponse;
         setProjectDetail(pr);
       } else {
@@ -162,7 +158,7 @@ export function App() {
     } finally {
       setSyncing(false);
     }
-  }, [route.projectId]);
+  }, [route.repoSlug]);
 
   useEffect(() => {
     void loadData();
@@ -180,7 +176,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (
         e.key === "/" &&
-        !route.taskId &&
+        !route.taskRef &&
         document.activeElement?.tagName !== "INPUT" &&
         document.activeElement?.tagName !== "TEXTAREA"
       ) {
@@ -190,15 +186,18 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [route.taskId]);
+  }, [route.taskRef]);
 
   const agents = overview?.agents ?? [];
   const sessions = overview?.sessions ?? [];
   const projects = overview?.projects ?? [];
 
   const selectedOverview = useMemo(
-    () => projects.find((p) => p.id === route.projectId) ?? null,
-    [projects, route.projectId],
+    () =>
+      projects.find(
+        (p) => p.slug === route.repoSlug || p.id === route.repoSlug,
+      ) ?? null,
+    [projects, route.repoSlug],
   );
 
   const filteredRepos = useMemo(() => {
@@ -208,7 +207,7 @@ export function App() {
       (p) =>
         p.name.toLowerCase().includes(q) ||
         (p.repoPath ?? "").toLowerCase().includes(q) ||
-        p.id.toLowerCase().includes(q),
+        p.slug.toLowerCase().includes(q),
     );
   }, [projects, repoQuery]);
 
@@ -225,14 +224,18 @@ export function App() {
   const waveMetaByTask = useMemo(() => {
     const map = new Map<
       string,
-      { wave: number; status: "done" | "ready" | "blocked"; unmet: string[] }
+      {
+        wave: number;
+        status: "done" | "ready" | "blocked";
+        unmetNumbers: number[];
+      }
     >();
     for (const w of projectDetail?.waves ?? []) {
       for (const item of w.tasks) {
         map.set(item.task.id, {
           wave: w.wave,
           status: item.status,
-          unmet: item.unmet,
+          unmetNumbers: item.unmetNumbers,
         });
       }
     }
@@ -261,7 +264,7 @@ export function App() {
       if (!q) return true;
       return (
         t.title.toLowerCase().includes(q) ||
-        t.id.toLowerCase().includes(q) ||
+        `#${t.number}`.includes(q) ||
         t.stage.toLowerCase().includes(q) ||
         t.goal.toLowerCase().includes(q)
       );
@@ -277,44 +280,44 @@ export function App() {
     [sessions],
   );
 
+  const repoSlug = selectedOverview?.slug ?? route.repoSlug;
+
   return (
     <div className="flex min-h-screen flex-col bg-[#0d1117] text-[#e6edf3]">
       {/* Global Header */}
       <header className="bg-[#010409]">
         <div
           className={`mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 ${
-            route.projectId ? "" : "border-b border-[#30363d]"
+            route.repoSlug ? "" : "border-b border-[#30363d]"
           }`}
         >
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
-            <button
-              type="button"
-              onClick={() =>
-                navigate({ projectId: null, taskId: null, tab: "tasks" })
-              }
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate({ repoSlug: null, taskRef: null, tab: "tasks" });
+              }}
               className="flex shrink-0 items-center gap-2 text-[#e6edf3] hover:text-white"
               title="All repositories"
             >
               <BrandMark className="h-6 w-6" />
               <span className="font-semibold tracking-tight">BitDesk</span>
-            </button>
+            </a>
 
-            {route.projectId && (
+            {repoSlug && (
               <>
                 <span className="text-[#484f58]">/</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigate({
-                      projectId: route.projectId,
-                      taskId: null,
-                      tab: "tasks",
-                    })
-                  }
+                <a
+                  href={`/${encodeURIComponent(repoSlug)}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate({ repoSlug, taskRef: null, tab: "tasks" });
+                  }}
                   className="truncate font-semibold text-[#e6edf3] hover:text-[#58a6ff]"
                 >
-                  {selectedOverview?.name ?? shortId(route.projectId)}
-                </button>
+                  {selectedOverview?.name ?? repoSlug}
+                </a>
                 {selectedOverview && (
                   <span className="hidden items-center gap-1 rounded-full border border-[#30363d] px-2 py-0.5 text-[11px] font-medium text-[#848d97] sm:inline-flex">
                     <GitBranchIcon className="h-3 w-3" />
@@ -354,8 +357,8 @@ export function App() {
           </div>
         </div>
 
-        {/* Repo-Scoped Navigation Tabs */}
-        {route.projectId && (
+        {/* Repo-Scoped Tabs */}
+        {repoSlug && (
           <div className="border-b border-[#30363d]">
             <nav
               className="mx-auto flex max-w-[1280px] gap-1 overflow-x-auto px-4 sm:px-6"
@@ -395,18 +398,20 @@ export function App() {
                   },
                 ] as const
               ).map((tab) => {
-                const active = !route.taskId && route.tab === tab.key;
+                const active = !route.taskRef && route.tab === tab.key;
+                const href = routePath({
+                  repoSlug,
+                  taskRef: null,
+                  tab: tab.key,
+                });
                 return (
-                  <button
+                  <a
                     key={tab.key}
-                    type="button"
-                    onClick={() =>
-                      navigate({
-                        projectId: route.projectId,
-                        taskId: null,
-                        tab: tab.key,
-                      })
-                    }
+                    href={href}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigate({ repoSlug, taskRef: null, tab: tab.key });
+                    }}
                     className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${
                       active
                         ? "border-[#f78166] text-[#e6edf3]"
@@ -422,7 +427,7 @@ export function App() {
                     <span className="rounded-full bg-[#21262d] px-2 py-0.5 text-xs font-medium tabular-nums text-[#c9d1d9]">
                       {tab.count}
                     </span>
-                  </button>
+                  </a>
                 );
               })}
             </nav>
@@ -438,10 +443,9 @@ export function App() {
         </div>
       )}
 
-      {/* Main Content */}
       <main className="flex-1">
-        {!route.projectId ? (
-          /* HOME: All Tracked Repositories on This Machine */
+        {!repoSlug ? (
+          /* HOME: All Tracked Repositories */
           <div className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6">
             <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-[#21262d] pb-5">
               <div>
@@ -450,8 +454,6 @@ export function App() {
                 </h1>
                 <p className="mt-1 text-sm text-[#848d97]">
                   Every Git repository registered with BitDesk on this machine.
-                  Select a repository to inspect its tasks, waves, inboxes, and
-                  agents.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-5 text-xs text-[#848d97]">
@@ -477,7 +479,7 @@ export function App() {
                   <strong className="text-sm font-semibold tabular-nums text-[#e6edf3]">
                     {activeSessionCount}
                   </strong>{" "}
-                  active sessions
+                  sessions
                 </span>
               </div>
             </div>
@@ -526,19 +528,20 @@ export function App() {
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
                                 <RepoIcon className="h-4 w-4 shrink-0 text-[#848d97]" />
-                                <button
-                                  type="button"
-                                  onClick={() =>
+                                <a
+                                  href={`/${encodeURIComponent(p.slug)}`}
+                                  onClick={(e) => {
+                                    e.preventDefault();
                                     navigate({
-                                      projectId: p.id,
-                                      taskId: null,
+                                      repoSlug: p.slug,
+                                      taskRef: null,
                                       tab: "tasks",
-                                    })
-                                  }
+                                    });
+                                  }}
                                   className="text-base font-semibold text-[#58a6ff] hover:underline"
                                 >
                                   {p.name}
-                                </button>
+                                </a>
                                 <span className="rounded-full border border-[#30363d] px-2 py-0.5 text-[11px] font-medium text-[#848d97]">
                                   {p.status}
                                 </span>
@@ -549,22 +552,22 @@ export function App() {
                                 </div>
                               )}
                             </div>
-
                             <span className="tabular-nums text-xs text-[#6e7681]">
                               updated {relativeTime(p.updated_at)}
                             </span>
                           </div>
 
                           <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-[#848d97]">
-                            <button
-                              type="button"
-                              onClick={() =>
+                            <a
+                              href={`/${encodeURIComponent(p.slug)}`}
+                              onClick={(e) => {
+                                e.preventDefault();
                                 navigate({
-                                  projectId: p.id,
-                                  taskId: null,
+                                  repoSlug: p.slug,
+                                  taskRef: null,
                                   tab: "tasks",
-                                })
-                              }
+                                });
+                              }}
                               className="inline-flex items-center gap-1.5 hover:text-[#e6edf3]"
                             >
                               <TaskOpenIcon className="h-3.5 w-3.5 text-[#3fb950]" />
@@ -572,16 +575,17 @@ export function App() {
                                 {p.counts.active}
                               </strong>{" "}
                               open
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
+                            </a>
+                            <a
+                              href={`/${encodeURIComponent(p.slug)}`}
+                              onClick={(e) => {
+                                e.preventDefault();
                                 navigate({
-                                  projectId: p.id,
-                                  taskId: null,
+                                  repoSlug: p.slug,
+                                  taskRef: null,
                                   tab: "tasks",
-                                })
-                              }
+                                });
+                              }}
                               className="inline-flex items-center gap-1.5 hover:text-[#e6edf3]"
                             >
                               <TaskDoneIcon className="h-3.5 w-3.5 text-[#a371f7]" />
@@ -589,16 +593,17 @@ export function App() {
                                 {p.counts.delivered + p.counts.verified}
                               </strong>{" "}
                               done
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
+                            </a>
+                            <a
+                              href={`/${encodeURIComponent(p.slug)}/inbox`}
+                              onClick={(e) => {
+                                e.preventDefault();
                                 navigate({
-                                  projectId: p.id,
-                                  taskId: null,
+                                  repoSlug: p.slug,
+                                  taskRef: null,
                                   tab: "inbox",
-                                })
-                              }
+                                });
+                              }}
                               className="inline-flex items-center gap-1.5 hover:text-[#e6edf3]"
                             >
                               <InboxIcon
@@ -612,16 +617,17 @@ export function App() {
                                 {p.unreadCount}
                               </strong>{" "}
                               unread
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
+                            </a>
+                            <a
+                              href={`/${encodeURIComponent(p.slug)}/agents`}
+                              onClick={(e) => {
+                                e.preventDefault();
                                 navigate({
-                                  projectId: p.id,
-                                  taskId: null,
+                                  repoSlug: p.slug,
+                                  taskRef: null,
                                   tab: "agents",
-                                })
-                              }
+                                });
+                              }}
                               className="inline-flex items-center gap-1.5 hover:text-[#e6edf3]"
                             >
                               <PeopleIcon className="h-3.5 w-3.5 text-[#848d97]" />
@@ -629,7 +635,7 @@ export function App() {
                                 {p.assignedSessions}
                               </strong>{" "}
                               assigned
-                            </button>
+                            </a>
                           </div>
                         </li>
                       ))}
@@ -638,8 +644,7 @@ export function App() {
                 </div>
               </div>
 
-              {/* Right sidebar: Recent cross-repo activity */}
-              <aside className="space-y-4">
+              <aside>
                 <div className="overflow-hidden rounded-md border border-[#30363d]">
                   <div className="border-b border-[#30363d] bg-[#161b22] px-3.5 py-2 text-xs font-semibold text-[#e6edf3]">
                     Recent activity
@@ -658,7 +663,23 @@ export function App() {
                           {humanEvent(ev.type)}
                         </div>
                         <div className="mt-0.5 tabular-nums text-[11px] text-[#6e7681]">
-                          {ev.task_id ? `${shortId(ev.task_id)} · ` : ""}
+                          {ev.project_slug && ev.task_number ? (
+                            <a
+                              href={`/${encodeURIComponent(ev.project_slug)}/tasks/${ev.task_number}`}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                navigate({
+                                  repoSlug: ev.project_slug,
+                                  taskRef: String(ev.task_number),
+                                  tab: "tasks",
+                                });
+                              }}
+                              className="text-[#58a6ff] hover:underline"
+                            >
+                              {ev.project_slug}#{ev.task_number}
+                            </a>
+                          ) : null}
+                          {ev.project_slug && ev.task_number ? " · " : ""}
                           {relativeTime(ev.created_at)}
                         </div>
                       </li>
@@ -668,25 +689,16 @@ export function App() {
               </aside>
             </div>
           </div>
-        ) : route.taskId ? (
+        ) : route.taskRef ? (
           <TaskDetail
-            taskId={route.taskId}
+            projectSlug={repoSlug}
+            taskRef={route.taskRef}
             project={selectedOverview}
             agents={agents}
             sessions={sessions}
-            onBack={() =>
-              navigate({
-                projectId: route.projectId,
-                taskId: null,
-                tab: "tasks",
-              })
-            }
-            onSelectTask={(tid) =>
-              navigate({
-                projectId: route.projectId,
-                taskId: tid,
-                tab: "tasks",
-              })
+            onBack={() => navigate({ repoSlug, taskRef: null, tab: "tasks" })}
+            onSelectTask={(num) =>
+              navigate({ repoSlug, taskRef: String(num), tab: "tasks" })
             }
           />
         ) : route.tab === "tasks" ? (
@@ -699,7 +711,7 @@ export function App() {
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter tasks by title, stage, or ID (press /)"
+                  placeholder="Filter tasks by title, stage, or #number (press /)"
                   className="gh-input w-full pl-9"
                 />
               </div>
@@ -772,6 +784,7 @@ export function App() {
                   {filteredTasks.map((task) => {
                     const roles = assignmentsByTask.get(task.id) ?? [];
                     const waveInfo = waveMetaByTask.get(task.id);
+                    const href = `/${encodeURIComponent(repoSlug)}/tasks/${task.number}`;
                     return (
                       <li
                         key={task.id}
@@ -783,19 +796,20 @@ export function App() {
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
+                              <a
+                                href={href}
+                                onClick={(e) => {
+                                  e.preventDefault();
                                   navigate({
-                                    projectId: route.projectId,
-                                    taskId: task.id,
+                                    repoSlug,
+                                    taskRef: String(task.number),
                                     tab: "tasks",
-                                  })
-                                }
+                                  });
+                                }}
                                 className="text-left text-[15px] font-semibold text-[#e6edf3] hover:text-[#58a6ff]"
                               >
                                 {task.title}
-                              </button>
+                              </a>
                               <span
                                 className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${labelStyle(task.stage)}`}
                               >
@@ -813,7 +827,7 @@ export function App() {
 
                             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#848d97]">
                               <span className="font-mono-data">
-                                {shortId(task.id)}
+                                #{task.number}
                               </span>
                               <span>
                                 updated {relativeTime(task.updated_at)}
@@ -831,11 +845,11 @@ export function App() {
                                   </strong>
                                 </span>
                               )}
-                              {waveInfo && waveInfo.unmet.length > 0 && (
+                              {waveInfo && waveInfo.unmetNumbers.length > 0 && (
                                 <span className="text-[#e3b341]">
                                   blocked by{" "}
-                                  {waveInfo.unmet
-                                    .map((id) => shortId(id))
+                                  {waveInfo.unmetNumbers
+                                    .map((n) => `#${n}`)
                                     .join(", ")}
                                 </span>
                               )}
@@ -894,21 +908,22 @@ export function App() {
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <TaskStatusIcon stage={item.task.stage} />
-                          <button
-                            type="button"
-                            onClick={() =>
+                          <a
+                            href={`/${encodeURIComponent(repoSlug)}/tasks/${item.task.number}`}
+                            onClick={(e) => {
+                              e.preventDefault();
                               navigate({
-                                projectId: route.projectId,
-                                taskId: item.task.id,
+                                repoSlug,
+                                taskRef: String(item.task.number),
                                 tab: "tasks",
-                              })
-                            }
+                              });
+                            }}
                             className="truncate text-sm font-semibold text-[#e6edf3] hover:text-[#58a6ff]"
                           >
                             {item.task.title}
-                          </button>
+                          </a>
                           <span className="font-mono-data text-xs text-[#6e7681]">
-                            {shortId(item.task.id)}
+                            #{item.task.number}
                           </span>
                           <span
                             className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${labelStyle(item.task.stage)}`}
@@ -917,10 +932,10 @@ export function App() {
                           </span>
                         </div>
                         <div className="text-xs">
-                          {item.unmet.length > 0 ? (
+                          {item.unmetNumbers.length > 0 ? (
                             <span className="text-[#e3b341]">
                               waiting on{" "}
-                              {item.unmet.map((id) => shortId(id)).join(", ")}
+                              {item.unmetNumbers.map((n) => `#${n}`).join(", ")}
                             </span>
                           ) : (
                             <span
@@ -949,8 +964,8 @@ export function App() {
                   Repository inboxes
                 </h1>
                 <p className="mt-0.5 text-sm text-[#848d97]">
-                  Real messages exchanged between agent sessions for{" "}
-                  {selectedOverview?.name ?? "this repo"}.
+                  Messages exchanged between sessions for{" "}
+                  {selectedOverview?.name ?? repoSlug}.
                 </p>
               </div>
               <span className="tabular-nums text-xs text-[#848d97]">
@@ -1002,20 +1017,21 @@ export function App() {
                                 )
                                 .join(", ")}
                             </strong>
-                            {m.task_id && (
-                              <button
-                                type="button"
-                                onClick={() =>
+                            {m.task_number && (
+                              <a
+                                href={`/${encodeURIComponent(repoSlug)}/tasks/${m.task_number}`}
+                                onClick={(e) => {
+                                  e.preventDefault();
                                   navigate({
-                                    projectId: route.projectId,
-                                    taskId: m.task_id!,
+                                    repoSlug,
+                                    taskRef: String(m.task_number),
                                     tab: "tasks",
-                                  })
-                                }
+                                  });
+                                }}
                                 className="font-mono-data text-[#58a6ff] hover:underline"
                               >
-                                {shortId(m.task_id)}
-                              </button>
+                                #{m.task_number}
+                              </a>
                             )}
                             <span
                               className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
@@ -1058,7 +1074,6 @@ export function App() {
                       <th className="px-4 py-2.5">Provider</th>
                       <th className="px-4 py-2.5">Model</th>
                       <th className="px-4 py-2.5">Status</th>
-                      <th className="px-4 py-2.5">ID</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#21262d]">
@@ -1084,9 +1099,6 @@ export function App() {
                             {a.enabled ? "enabled" : "disabled"}
                           </span>
                         </td>
-                        <td className="font-mono-data px-4 py-2.5 text-xs text-[#6e7681]">
-                          {shortId(a.id)}
-                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1096,13 +1108,12 @@ export function App() {
 
             <section className="overflow-hidden rounded-md border border-[#30363d]">
               <div className="border-b border-[#30363d] bg-[#161b22] px-4 py-2.5 text-sm font-semibold text-[#e6edf3]">
-                Sessions ({sessions.length})
+                Active sessions ({sessions.length})
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead>
                     <tr className="border-b border-[#21262d] text-xs font-medium text-[#848d97]">
-                      <th className="px-4 py-2.5">Session</th>
                       <th className="px-4 py-2.5">Agent</th>
                       <th className="px-4 py-2.5">Adapter</th>
                       <th className="px-4 py-2.5">Status</th>
@@ -1114,10 +1125,7 @@ export function App() {
                       const agent = agents.find((a) => a.id === s.agent_id);
                       return (
                         <tr key={s.id} className="hover:bg-[#161b22]/60">
-                          <td className="font-mono-data px-4 py-2.5 text-xs text-[#e6edf3]">
-                            {s.id === "S-operator" ? s.id : shortId(s.id)}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#c9d1d9]">
+                          <td className="px-4 py-2.5 font-medium text-[#e6edf3]">
                             {agent?.display_name ?? shortId(s.agent_id)}
                           </td>
                           <td className="px-4 py-2.5 text-[#848d97]">
@@ -1177,20 +1185,21 @@ export function App() {
                           </strong>{" "}
                           {humanEvent(ev.type)}
                         </span>
-                        {ev.task_id && (
-                          <button
-                            type="button"
-                            onClick={() =>
+                        {ev.task_number && (
+                          <a
+                            href={`/${encodeURIComponent(repoSlug)}/tasks/${ev.task_number}`}
+                            onClick={(e) => {
+                              e.preventDefault();
                               navigate({
-                                projectId: route.projectId,
-                                taskId: ev.task_id!,
+                                repoSlug,
+                                taskRef: String(ev.task_number),
                                 tab: "tasks",
-                              })
-                            }
+                              });
+                            }}
                             className="font-mono-data text-xs text-[#58a6ff] hover:underline"
                           >
-                            {shortId(ev.task_id)}
-                          </button>
+                            #{ev.task_number}
+                          </a>
                         )}
                       </div>
                       <span

@@ -72,6 +72,62 @@ export function defaultWebDir(): string {
   return candidates[0]!;
 }
 
+function slugifyProject(name: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "repo"
+  );
+}
+
+function buildTaskNumberMap(
+  store: Store,
+  projectId?: string,
+): Map<string, number> {
+  const rows =
+    projectId === undefined
+      ? store.db
+          .query<{ id: string; project_id: string }, []>(
+            "SELECT id, project_id FROM tasks ORDER BY project_id ASC, created_at ASC, id ASC",
+          )
+          .all()
+      : store.db
+          .query<{ id: string; project_id: string }, [string]>(
+            "SELECT id, project_id FROM tasks WHERE project_id=? ORDER BY created_at ASC, id ASC",
+          )
+          .all(projectId);
+  const counters = new Map<string, number>();
+  const map = new Map<string, number>();
+  for (const r of rows) {
+    const next = (counters.get(r.project_id) ?? 0) + 1;
+    counters.set(r.project_id, next);
+    map.set(r.id, next);
+  }
+  return map;
+}
+
+function resolveProject(store: Store, ref: string): ProjectRow {
+  const raw = ref.trim();
+  if (!raw) {
+    throw new BitDeskError("INVALID_INPUT", "Invalid project reference", 2);
+  }
+  const byId = store.db
+    .query<ProjectRow, [string]>("SELECT * FROM projects WHERE id=?")
+    .get(raw);
+  if (byId) return byId;
+  const targetSlug = slugifyProject(raw);
+  const all = store.db.query<ProjectRow, []>("SELECT * FROM projects").all();
+  const byName = all.find(
+    (p) =>
+      p.name.toLowerCase() === raw.toLowerCase() ||
+      slugifyProject(p.name) === targetSlug,
+  );
+  if (byName) return byName;
+  throw new BitDeskError("NOT_FOUND", `Project ${raw} not found`, 3);
+}
+
 type MessageDeliveryView = {
   target_session_id: string;
   status: string;
@@ -186,9 +242,19 @@ function getOverview(store: Store) {
     .query<EventRow, []>("SELECT * FROM events ORDER BY seq DESC LIMIT 30")
     .all();
 
+  const taskNumbers = buildTaskNumberMap(store);
+  const projectSlugByTask = new Map<string, string>();
+  const slugByProject = new Map<string, string>();
+  for (const p of projects) slugByProject.set(p.id, slugifyProject(p.name));
+  for (const t of tasks) {
+    const s = slugByProject.get(t.project_id);
+    if (s) projectSlugByTask.set(t.id, s);
+  }
+
   return {
     projects: projects.map((p) => ({
       ...p,
+      slug: slugByProject.get(p.id) ?? slugifyProject(p.name),
       repoPath: bindingByProject.get(p.id)?.absolute_path ?? null,
       counts: countsByProject.get(p.id) ?? {
         total: 0,
@@ -202,18 +268,20 @@ function getOverview(store: Store) {
     unreadTotal: unreadTotalRow?.cnt ?? 0,
     agents,
     sessions,
-    recentEvents,
+    recentEvents: recentEvents.map((ev) => ({
+      ...ev,
+      task_number: ev.task_id ? (taskNumbers.get(ev.task_id) ?? null) : null,
+      project_slug: ev.task_id
+        ? (projectSlugByTask.get(ev.task_id) ?? null)
+        : null,
+    })),
   };
 }
 
-function getProjectDetail(store: Store, projectId: string) {
-  const id = identifier(projectId, "project");
-  const project = store.db
-    .query<ProjectRow, [string]>("SELECT * FROM projects WHERE id=?")
-    .get(id);
-  if (!project) {
-    throw new BitDeskError("NOT_FOUND", `Project ${id} not found`, 3);
-  }
+function getProjectDetail(store: Store, projectRef: string) {
+  const project = resolveProject(store, projectRef);
+  const id = project.id;
+  const slug = slugifyProject(project.name);
   const binding = store.db
     .query<RepositoryBindingRow, [string]>(
       "SELECT * FROM repository_bindings WHERE project_id=? LIMIT 1",
@@ -224,7 +292,20 @@ function getProjectDetail(store: Store, projectId: string) {
       "SELECT * FROM tasks WHERE project_id=? ORDER BY created_at DESC, id DESC",
     )
     .all(id);
-  const waves = computeProjectSchedule(store, id);
+  const taskNumbers = buildTaskNumberMap(store, id);
+  const rawWaves = computeProjectSchedule(store, id);
+  const waves = rawWaves.map((w) => ({
+    wave: w.wave,
+    tasks: w.tasks.map((item) => ({
+      ...item,
+      task: {
+        ...item.task,
+        number: taskNumbers.get(item.task.id) ?? 0,
+      },
+      dependsOnNumbers: item.dependsOn.map((tid) => taskNumbers.get(tid) ?? 0),
+      unmetNumbers: item.unmet.map((tid) => taskNumbers.get(tid) ?? 0),
+    })),
+  }));
   const liveAssignments = store.db
     .query<AssignmentRow, [string]>(
       `SELECT a.* FROM assignments a
@@ -251,7 +332,10 @@ function getProjectDetail(store: Store, projectId: string) {
        ORDER BY m.id DESC LIMIT 100`,
     )
     .all(id);
-  const messages = loadMessages(store, messageRows);
+  const messages = loadMessages(store, messageRows).map((m) => ({
+    ...m,
+    task_number: m.task_id ? (taskNumbers.get(m.task_id) ?? null) : null,
+  }));
   const events = store.db
     .query<EventRow, [string]>(
       `SELECT e.* FROM events e
@@ -259,7 +343,12 @@ function getProjectDetail(store: Store, projectId: string) {
        WHERE t.project_id=?
        ORDER BY e.seq DESC LIMIT 60`,
     )
-    .all(id);
+    .all(id)
+    .map((ev) => ({
+      ...ev,
+      task_number: ev.task_id ? (taskNumbers.get(ev.task_id) ?? null) : null,
+      project_slug: slug,
+    }));
 
   let unreadCount = 0;
   for (const m of messages) {
@@ -269,15 +358,44 @@ function getProjectDetail(store: Store, projectId: string) {
   }
 
   return {
-    project,
+    project: {
+      ...project,
+      slug,
+    },
     binding: binding ?? null,
-    tasks,
+    tasks: tasks.map((t) => ({
+      ...t,
+      number: taskNumbers.get(t.id) ?? 0,
+    })),
     waves,
     liveAssignments,
     messages,
     events,
     unreadCount,
   };
+}
+
+function getTaskDetailByProjectAndRef(
+  store: Store,
+  projectRef: string,
+  taskRef: string,
+) {
+  const project = resolveProject(store, projectRef);
+  if (/^\d+$/.test(taskRef)) {
+    const targetNum = Number(taskRef);
+    const numMap = buildTaskNumberMap(store, project.id);
+    for (const [tid, num] of numMap.entries()) {
+      if (num === targetNum) {
+        return getTaskDetail(store, tid);
+      }
+    }
+    throw new BitDeskError(
+      "NOT_FOUND",
+      `Task #${targetNum} not found in ${project.name}`,
+      3,
+    );
+  }
+  return getTaskDetail(store, taskRef);
 }
 
 function getTaskDetail(store: Store, taskId: string) {
@@ -361,18 +479,37 @@ function getTaskDetail(store: Store, taskId: string) {
       "SELECT * FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 60",
     )
     .all(id);
-  const unmet = unmetDependencies(store, id);
+  const taskNumbers = buildTaskNumberMap(store, task.project_id);
+  const project = store.db
+    .query<ProjectRow, [string]>("SELECT * FROM projects WHERE id=?")
+    .get(task.project_id);
+  const projectSlug = project ? slugifyProject(project.name) : task.project_id;
+  const unmet = unmetDependencies(store, id).map((u) => ({
+    ...u,
+    dependsOnNumber: taskNumbers.get(u.dependsOnTaskId) ?? 0,
+  }));
 
   return {
-    task,
+    task: {
+      ...task,
+      number: taskNumbers.get(task.id) ?? 0,
+      project_slug: projectSlug,
+    },
     contract,
     assignments,
     artifacts,
     checkRuns,
     reviews,
     findings,
-    messages,
-    events,
+    messages: messages.map((m) => ({
+      ...m,
+      task_number: m.task_id ? (taskNumbers.get(m.task_id) ?? null) : null,
+    })),
+    events: events.map((ev) => ({
+      ...ev,
+      task_number: ev.task_id ? (taskNumbers.get(ev.task_id) ?? null) : null,
+      project_slug: projectSlug,
+    })),
     unmet,
   };
 }
@@ -420,8 +557,25 @@ export function handleWebRequest(
       return jsonResponse(getOverview(store));
     }
     if (path.startsWith("/api/projects/")) {
-      const id = decodeURIComponent(path.slice("/api/projects/".length));
-      return jsonResponse(getProjectDetail(store, id));
+      const rest = path
+        .slice("/api/projects/".length)
+        .split("/")
+        .filter(Boolean);
+      if (rest.length === 1) {
+        return jsonResponse(
+          getProjectDetail(store, decodeURIComponent(rest[0]!)),
+        );
+      }
+      if (rest.length === 3 && rest[1] === "tasks") {
+        return jsonResponse(
+          getTaskDetailByProjectAndRef(
+            store,
+            decodeURIComponent(rest[0]!),
+            decodeURIComponent(rest[2]!),
+          ),
+        );
+      }
+      return jsonResponse({ error: "NOT_FOUND" }, 404);
     }
     if (path.startsWith("/api/tasks/")) {
       const id = decodeURIComponent(path.slice("/api/tasks/".length));

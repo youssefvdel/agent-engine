@@ -37,12 +37,13 @@ import type {
 } from "./types.ts";
 
 interface TaskDetailProps {
-  taskId: string;
+  projectSlug: string;
+  taskRef: string;
   project: ProjectOverview | null;
   agents: AgentRow[];
   sessions: SessionRow[];
   onBack: () => void;
-  onSelectTask: (taskId: string) => void;
+  onSelectTask: (taskNumber: number) => void;
 }
 
 type DetailTab = "overview" | "checks" | "artifacts";
@@ -92,7 +93,8 @@ function sessionLabel(
 }
 
 export function TaskDetail({
-  taskId,
+  projectSlug,
+  taskRef,
   project,
   agents,
   sessions,
@@ -118,7 +120,9 @@ export function TaskDetail({
     setData(null);
     setOpenLog(null);
     setTab("overview");
-    fetch(`/api/tasks/${encodeURIComponent(taskId)}`)
+    fetch(
+      `/api/projects/${encodeURIComponent(projectSlug)}/tasks/${encodeURIComponent(taskRef)}`,
+    )
       .then(async (res) => {
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as {
@@ -140,7 +144,7 @@ export function TaskDetail({
     return () => {
       cancelled = true;
     };
-  }, [taskId]);
+  }, [projectSlug, taskRef]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -237,7 +241,7 @@ export function TaskDetail({
           <h1 className="min-w-0 break-words text-[26px] font-semibold leading-tight tracking-tight text-[#e6edf3]">
             {data.task.title}{" "}
             <span className="font-light text-[#848d97]">
-              {shortId(data.task.id)}
+              #{data.task.number}
             </span>
           </h1>
           <button
@@ -862,7 +866,7 @@ export function TaskDetail({
                   <li key={`${u.dependsOnTaskId}:${u.kind}`}>
                     <button
                       type="button"
-                      onClick={() => onSelectTask(u.dependsOnTaskId)}
+                      onClick={() => onSelectTask(u.dependsOnNumber)}
                       className="inline-flex items-center gap-1.5 text-left text-[#58a6ff] hover:underline"
                     >
                       {isClosedStage(u.currentStage) ? (
@@ -871,7 +875,7 @@ export function TaskDetail({
                         <TaskOpenIcon className="h-3.5 w-3.5 text-[#d29922]" />
                       )}
                       <span className="font-mono-data">
-                        {shortId(u.dependsOnTaskId)}
+                        #{u.dependsOnNumber}
                       </span>
                       <span className="text-[#848d97]">
                         needs {u.kind} ({humanStage(u.currentStage)})

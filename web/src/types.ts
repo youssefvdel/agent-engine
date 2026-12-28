@@ -1,6 +1,7 @@
 export interface ProjectOverview {
   id: string;
   name: string;
+  slug: string;
   status: string;
   version: number;
   created_at: string;
@@ -38,6 +39,8 @@ export interface SessionRow {
 export interface EventRow {
   seq: number;
   task_id: string | null;
+  task_number: number | null;
+  project_slug: string | null;
   actor_session_id: string;
   type: string;
   payload_json: string;
@@ -54,6 +57,7 @@ export interface MessageRow {
   id: number;
   sender_session_id: string;
   task_id: string | null;
+  task_number: number | null;
   body: string;
   kind: string;
   created_at: string;
@@ -70,7 +74,9 @@ export interface OverviewResponse {
 
 export interface TaskRow {
   id: string;
+  number: number;
   project_id: string;
+  project_slug?: string;
   title: string;
   goal: string;
   lane: "patch" | "feature";
@@ -89,7 +95,9 @@ export interface ScheduleWaveTask {
   task: TaskRow;
   status: "done" | "ready" | "blocked";
   dependsOn: string[];
+  dependsOnNumbers: number[];
   unmet: string[];
+  unmetNumbers: number[];
 }
 
 export interface ScheduleWave {
@@ -113,6 +121,7 @@ export interface ProjectDetailResponse {
   project: {
     id: string;
     name: string;
+    slug: string;
     status: string;
     version: number;
     created_at: string;
@@ -219,6 +228,7 @@ export interface FindingRow {
 export interface UnmetDependency {
   taskId: string;
   dependsOnTaskId: string;
+  dependsOnNumber: number;
   kind: string;
   currentStage: string;
   currentStatus: string;
