@@ -341,3 +341,10 @@ export type EventRow = {
   payload_json: string;
   created_at: string;
 };
+
+export type TaskDependencyRow = {
+  task_id: string;
+  depends_on_task_id: string;
+  dependency_kind: "verified" | "delivered";
+  created_at: string;
+};

@@ -655,10 +655,49 @@ CREATE TRIGGER immutable_idempotency_update BEFORE UPDATE ON idempotency_records
 CREATE TRIGGER immutable_idempotency_delete BEFORE DELETE ON idempotency_records BEGIN SELECT RAISE(ABORT,'immutable idempotency record'); END;
 `;
 
+/** Migration 4: task dependency DAG for serial/parallel work scheduling. */
+export const MIGRATION_4_DEPENDENCIES = `
+CREATE TABLE task_dependencies (
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  depends_on_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  dependency_kind TEXT NOT NULL DEFAULT 'verified' CHECK(dependency_kind IN ('verified','delivered')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(task_id,depends_on_task_id),
+  CHECK(task_id <> depends_on_task_id)
+) STRICT;
+CREATE INDEX ix_task_deps_reverse ON task_dependencies(depends_on_task_id,task_id);
+
+CREATE TRIGGER trg_dependencies_same_project BEFORE INSERT ON task_dependencies
+BEGIN
+  SELECT RAISE(ABORT,'dependency must be same-project')
+   WHERE (SELECT project_id FROM tasks WHERE id=NEW.task_id) <>
+         (SELECT project_id FROM tasks WHERE id=NEW.depends_on_task_id);
+END;
+
+CREATE TRIGGER trg_dependencies_no_cycle BEFORE INSERT ON task_dependencies
+BEGIN
+  SELECT RAISE(ABORT,'dependency cycle')
+  WHERE EXISTS (
+    WITH RECURSIVE ancestors(id) AS (
+      SELECT NEW.depends_on_task_id
+      UNION
+      SELECT d.depends_on_task_id FROM task_dependencies d JOIN ancestors a ON d.task_id=a.id
+    )
+    SELECT 1 FROM ancestors WHERE id=NEW.task_id
+  );
+END;
+
+CREATE TRIGGER immutable_dependency_update BEFORE UPDATE ON task_dependencies
+BEGIN
+  SELECT RAISE(ABORT,'immutable dependency edge; remove and re-add');
+END;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "foundation", sql: INITIAL_SCHEMA },
   { version: 2, name: "contracts", sql: MIGRATION_2_CONTRACTS },
   { version: 3, name: "workflow", sql: MIGRATION_3_WORKFLOW },
+  { version: 4, name: "dependencies", sql: MIGRATION_4_DEPENDENCIES },
 ];
 
 export const SCHEMA_VERSION: number =

@@ -236,7 +236,9 @@ test("v2 database migrates cleanly to v3 with backup and preserves v1/v2 data", 
     errorCode(() => new Store({ home }), "SCHEMA_MISMATCH");
 
     const out = dispatch(["migrate"], home);
-    expect(out).toBe(`OK schema=${SCHEMA_VERSION} from=2 applied=1`);
+    expect(out).toBe(
+      `OK schema=${SCHEMA_VERSION} from=2 applied=${SCHEMA_VERSION - 2}`,
+    );
     expect(
       readdirSync(home).some((n) => n.startsWith("bitdesk.sqlite.bak-v2-")),
     ).toBe(true);
@@ -248,7 +250,7 @@ test("v2 database migrates cleanly to v3 with backup and preserves v1/v2 data", 
     expect(task.current_plan_id).toBeNull();
     expect(task.current_work_id).toBeNull();
     expect(engine.doctor()).toEqual({
-      schema: 3,
+      schema: SCHEMA_VERSION,
       integrity: "ok",
       foreignKeyErrors: 0,
     });

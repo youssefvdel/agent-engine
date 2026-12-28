@@ -188,12 +188,14 @@ def audit_live_migrations() -> None:
     v1_sql = extract_ts_sql(src, "INITIAL_SCHEMA")
     v2_sql = extract_ts_sql(src, "MIGRATION_2_CONTRACTS")
     v3_sql = extract_ts_sql(src, "MIGRATION_3_WORKFLOW")
+    v4_sql = extract_ts_sql(src, "MIGRATION_4_DEPENDENCIES")
 
     db = sqlite3.connect(":memory:")
     db.execute("PRAGMA foreign_keys=ON")
     db.executescript(v1_sql)
     db.executescript(v2_sql)
     db.executescript(v3_sql)
+    db.executescript(v4_sql)
     assert query(db, "PRAGMA foreign_keys") == (1,)
 
     live_tables = {
@@ -228,6 +230,8 @@ def audit_live_migrations() -> None:
         "artifacts",
         "research_drafts",
         "research_draft_items",
+        # v4
+        "task_dependencies",
         "plan_drafts",
         "plan_draft_steps",
         "artifact_requirements",
@@ -378,6 +382,14 @@ def audit_live_migrations() -> None:
     # Test terminal check_run immutability directly after transitioning CR1 -> passed
     db.execute("UPDATE check_runs SET status='passed', exit_code=0, finished_at='now' WHERE id='CR1'")
     live_bad("mutate terminal passed check_run", "UPDATE check_runs SET status='failed', exit_code=1 WHERE id='CR1'")
+
+    # Migration 4: task_dependencies DAG checks
+    db.execute("INSERT INTO tasks(id,project_id,title,goal,stage,lane,paused,version,created_by_session_id,created_at,updated_at) VALUES ('T3','P1','T3','G3','draft','patch',0,0,'S1','now','now')")
+    live_ok("valid task dependency edge", "INSERT INTO task_dependencies VALUES ('T3','T1','verified','now')")
+    live_bad("self dependency edge", "INSERT INTO task_dependencies VALUES ('T1','T1','verified','now')")
+    live_bad("cross-project dependency edge", "INSERT INTO task_dependencies VALUES ('T2','T1','verified','now')")
+    live_bad("cycle dependency edge", "INSERT INTO task_dependencies VALUES ('T1','T3','verified','now')")
+    live_bad("update immutable dependency edge", "UPDATE task_dependencies SET dependency_kind='delivered' WHERE task_id='T3' AND depends_on_task_id='T1'")
 
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     assert query(db, "PRAGMA integrity_check") == ("ok",)

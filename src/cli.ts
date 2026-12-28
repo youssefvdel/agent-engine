@@ -16,7 +16,7 @@ function sanitizeMultiline(value: string): string {
     .trimEnd();
 }
 
-const HELP = `bk (bitdesk) v0.1 — compact CLI-first agent collaboration
+const HELP = `bk (bitdesk) v0.0.1 — compact CLI-first agent collaboration
   bk init [--home PATH]
   bk migrate [--home PATH]
   bk start [--path DIR] --title TEXT --goal TEXT [--lane patch|feature] [--to SESSION] [--role ROLE] -- ARGV...
@@ -32,6 +32,8 @@ const HELP = `bk (bitdesk) v0.1 — compact CLI-first agent collaboration
   bk session status --session ID | session close --session ID [--reason TEXT]
   bk task new --project ID --title TEXT --goal TEXT [--lane patch|feature]
   bk task list --project ID [--limit N] [--cursor C] | task show ID
+  bk task depend (add|remove) TASK --on DEP_TASK [--kind verified|delivered] --if-version N
+  bk task graph --project ID
   bk task assign ID --to SESSION --role ROLE --if-version N
   bk task revoke ID --role ROLE --if-version N --reason TEXT
   bk task pause ID --if-version N --reason TEXT | task resume ID --if-version N --reason TEXT
@@ -114,6 +116,7 @@ const ALLOWED = new Set([
   "resolution",
   "out",
   "path",
+  "on",
 ]);
 
 const BOOLEAN_FLAGS = new Set(["optional", "all", "revise", "force"]);
@@ -232,7 +235,7 @@ export function dispatch(args: string[], envHome?: string): string {
   if (!group || group === "help" || group === "--help") return HELP.trimEnd();
   if (group === "version" && !action) {
     verifyFlags(p, [], 1);
-    return `bk v0.1.0 schema=${SCHEMA_VERSION}`;
+    return `bk v0.0.1 schema=${SCHEMA_VERSION}`;
   }
 
   const home = envHome ?? p.flags.get("home");
@@ -401,6 +404,65 @@ export function dispatch(args: string[], envHome?: string): string {
         if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
         return lines.join("\n");
       }
+      if (action === "depend") {
+        const sub = p.words[2];
+        const positionalTask = p.words[3];
+        const namedTask = p.flags.get("task");
+        if (positionalTask && namedTask) {
+          throw new BitDeskError(
+            "USAGE",
+            "Provide task ID either as positional or --task, not both",
+            2,
+          );
+        }
+        const taskArg = positionalTask ?? namedTask;
+        usage(taskArg !== undefined, "Missing task ID");
+        if (sub === "add") {
+          verifyFlags(p, ["task", "on", "kind", "if-version"], [3, 4]);
+          const kindFlag = p.flags.get("kind");
+          const res = engine.addDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            ...(kindFlag === undefined ? {} : { kind: kindFlag }),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep=${res.edge.task_id}->${res.edge.depends_on_task_id} kind=${res.edge.dependency_kind} version=${res.taskVersion}`;
+        }
+        if (sub === "remove") {
+          verifyFlags(p, ["task", "on", "if-version"], [3, 4]);
+          const res = engine.removeDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep_removed=${taskArg}->${get(p.flags, "on")} version=${res.taskVersion}`;
+        }
+      }
+      if (action === "graph") {
+        verifyFlags(p, ["project"], 2);
+        const waves = engine.projectSchedule(get(p.flags, "project"));
+        if (waves.length === 0) return "EMPTY graph";
+        const lines: string[] = [];
+        for (const w of waves) {
+          const mode = w.wave === 1 ? "parallel" : "serial";
+          for (const item of w.tasks) {
+            const deps =
+              item.dependsOn.length > 0
+                ? ` deps=${item.dependsOn.join(",")}`
+                : "";
+            lines.push(
+              `WAVE ${w.wave} [${mode}] ${item.task.id} ${item.status} stage=${item.task.stage}${deps}`,
+            );
+          }
+        }
+        return lines.join("\n");
+      }
       if (action === "show") {
         verifyFlags(p, [], 3);
         const r = engine.project(p.words[2]!);
@@ -560,6 +622,65 @@ export function dispatch(args: string[], envHome?: string): string {
           (r) => `TASK ${r.id} ${r.stage} "${preview(r.title, 60)}"`,
         );
         if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
+        return lines.join("\n");
+      }
+      if (action === "depend") {
+        const sub = p.words[2];
+        const positionalTask = p.words[3];
+        const namedTask = p.flags.get("task");
+        if (positionalTask && namedTask) {
+          throw new BitDeskError(
+            "USAGE",
+            "Provide task ID either as positional or --task, not both",
+            2,
+          );
+        }
+        const taskArg = positionalTask ?? namedTask;
+        usage(taskArg !== undefined, "Missing task ID");
+        if (sub === "add") {
+          verifyFlags(p, ["task", "on", "kind", "if-version"], [3, 4]);
+          const kindFlag = p.flags.get("kind");
+          const res = engine.addDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            ...(kindFlag === undefined ? {} : { kind: kindFlag }),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep=${res.edge.task_id}->${res.edge.depends_on_task_id} kind=${res.edge.dependency_kind} version=${res.taskVersion}`;
+        }
+        if (sub === "remove") {
+          verifyFlags(p, ["task", "on", "if-version"], [3, 4]);
+          const res = engine.removeDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep_removed=${taskArg}->${get(p.flags, "on")} version=${res.taskVersion}`;
+        }
+      }
+      if (action === "graph") {
+        verifyFlags(p, ["project"], 2);
+        const waves = engine.projectSchedule(get(p.flags, "project"));
+        if (waves.length === 0) return "EMPTY graph";
+        const lines: string[] = [];
+        for (const w of waves) {
+          const mode = w.wave === 1 ? "parallel" : "serial";
+          for (const item of w.tasks) {
+            const deps =
+              item.dependsOn.length > 0
+                ? ` deps=${item.dependsOn.join(",")}`
+                : "";
+            lines.push(
+              `WAVE ${w.wave} [${mode}] ${item.task.id} ${item.status} stage=${item.task.stage}${deps}`,
+            );
+          }
+        }
         return lines.join("\n");
       }
       if (action === "show") {
@@ -827,6 +948,65 @@ export function dispatch(args: string[], envHome?: string): string {
             : {}),
         });
         return `OK draft=${r.id} version=${r.version} status=${r.status}`;
+      }
+      if (action === "depend") {
+        const sub = p.words[2];
+        const positionalTask = p.words[3];
+        const namedTask = p.flags.get("task");
+        if (positionalTask && namedTask) {
+          throw new BitDeskError(
+            "USAGE",
+            "Provide task ID either as positional or --task, not both",
+            2,
+          );
+        }
+        const taskArg = positionalTask ?? namedTask;
+        usage(taskArg !== undefined, "Missing task ID");
+        if (sub === "add") {
+          verifyFlags(p, ["task", "on", "kind", "if-version"], [3, 4]);
+          const kindFlag = p.flags.get("kind");
+          const res = engine.addDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            ...(kindFlag === undefined ? {} : { kind: kindFlag }),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep=${res.edge.task_id}->${res.edge.depends_on_task_id} kind=${res.edge.dependency_kind} version=${res.taskVersion}`;
+        }
+        if (sub === "remove") {
+          verifyFlags(p, ["task", "on", "if-version"], [3, 4]);
+          const res = engine.removeDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep_removed=${taskArg}->${get(p.flags, "on")} version=${res.taskVersion}`;
+        }
+      }
+      if (action === "graph") {
+        verifyFlags(p, ["project"], 2);
+        const waves = engine.projectSchedule(get(p.flags, "project"));
+        if (waves.length === 0) return "EMPTY graph";
+        const lines: string[] = [];
+        for (const w of waves) {
+          const mode = w.wave === 1 ? "parallel" : "serial";
+          for (const item of w.tasks) {
+            const deps =
+              item.dependsOn.length > 0
+                ? ` deps=${item.dependsOn.join(",")}`
+                : "";
+            lines.push(
+              `WAVE ${w.wave} [${mode}] ${item.task.id} ${item.status} stage=${item.task.stage}${deps}`,
+            );
+          }
+        }
+        return lines.join("\n");
       }
       if (action === "show") {
         verifyFlags(p, ["task"], [2, 3]);
@@ -1113,6 +1293,65 @@ export function dispatch(args: string[], envHome?: string): string {
         });
         return r.outputText;
       }
+      if (action === "depend") {
+        const sub = p.words[2];
+        const positionalTask = p.words[3];
+        const namedTask = p.flags.get("task");
+        if (positionalTask && namedTask) {
+          throw new BitDeskError(
+            "USAGE",
+            "Provide task ID either as positional or --task, not both",
+            2,
+          );
+        }
+        const taskArg = positionalTask ?? namedTask;
+        usage(taskArg !== undefined, "Missing task ID");
+        if (sub === "add") {
+          verifyFlags(p, ["task", "on", "kind", "if-version"], [3, 4]);
+          const kindFlag = p.flags.get("kind");
+          const res = engine.addDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            ...(kindFlag === undefined ? {} : { kind: kindFlag }),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep=${res.edge.task_id}->${res.edge.depends_on_task_id} kind=${res.edge.dependency_kind} version=${res.taskVersion}`;
+        }
+        if (sub === "remove") {
+          verifyFlags(p, ["task", "on", "if-version"], [3, 4]);
+          const res = engine.removeDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep_removed=${taskArg}->${get(p.flags, "on")} version=${res.taskVersion}`;
+        }
+      }
+      if (action === "graph") {
+        verifyFlags(p, ["project"], 2);
+        const waves = engine.projectSchedule(get(p.flags, "project"));
+        if (waves.length === 0) return "EMPTY graph";
+        const lines: string[] = [];
+        for (const w of waves) {
+          const mode = w.wave === 1 ? "parallel" : "serial";
+          for (const item of w.tasks) {
+            const deps =
+              item.dependsOn.length > 0
+                ? ` deps=${item.dependsOn.join(",")}`
+                : "";
+            lines.push(
+              `WAVE ${w.wave} [${mode}] ${item.task.id} ${item.status} stage=${item.task.stage}${deps}`,
+            );
+          }
+        }
+        return lines.join("\n");
+      }
       if (action === "show") {
         verifyFlags(p, ["step"], 3);
         const stepKey = p.flags.get("step");
@@ -1245,6 +1484,65 @@ export function dispatch(args: string[], envHome?: string): string {
           )
           .join("\n");
       }
+      if (action === "depend") {
+        const sub = p.words[2];
+        const positionalTask = p.words[3];
+        const namedTask = p.flags.get("task");
+        if (positionalTask && namedTask) {
+          throw new BitDeskError(
+            "USAGE",
+            "Provide task ID either as positional or --task, not both",
+            2,
+          );
+        }
+        const taskArg = positionalTask ?? namedTask;
+        usage(taskArg !== undefined, "Missing task ID");
+        if (sub === "add") {
+          verifyFlags(p, ["task", "on", "kind", "if-version"], [3, 4]);
+          const kindFlag = p.flags.get("kind");
+          const res = engine.addDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            ...(kindFlag === undefined ? {} : { kind: kindFlag }),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep=${res.edge.task_id}->${res.edge.depends_on_task_id} kind=${res.edge.dependency_kind} version=${res.taskVersion}`;
+        }
+        if (sub === "remove") {
+          verifyFlags(p, ["task", "on", "if-version"], [3, 4]);
+          const res = engine.removeDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep_removed=${taskArg}->${get(p.flags, "on")} version=${res.taskVersion}`;
+        }
+      }
+      if (action === "graph") {
+        verifyFlags(p, ["project"], 2);
+        const waves = engine.projectSchedule(get(p.flags, "project"));
+        if (waves.length === 0) return "EMPTY graph";
+        const lines: string[] = [];
+        for (const w of waves) {
+          const mode = w.wave === 1 ? "parallel" : "serial";
+          for (const item of w.tasks) {
+            const deps =
+              item.dependsOn.length > 0
+                ? ` deps=${item.dependsOn.join(",")}`
+                : "";
+            lines.push(
+              `WAVE ${w.wave} [${mode}] ${item.task.id} ${item.status} stage=${item.task.stage}${deps}`,
+            );
+          }
+        }
+        return lines.join("\n");
+      }
       if (action === "show") {
         verifyFlags(p, [], 3);
         const { run, check } = engine.checkShow(p.words[2]!);
@@ -1288,6 +1586,65 @@ export function dispatch(args: string[], envHome?: string): string {
     }
 
     if (group === "review") {
+      if (action === "depend") {
+        const sub = p.words[2];
+        const positionalTask = p.words[3];
+        const namedTask = p.flags.get("task");
+        if (positionalTask && namedTask) {
+          throw new BitDeskError(
+            "USAGE",
+            "Provide task ID either as positional or --task, not both",
+            2,
+          );
+        }
+        const taskArg = positionalTask ?? namedTask;
+        usage(taskArg !== undefined, "Missing task ID");
+        if (sub === "add") {
+          verifyFlags(p, ["task", "on", "kind", "if-version"], [3, 4]);
+          const kindFlag = p.flags.get("kind");
+          const res = engine.addDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            ...(kindFlag === undefined ? {} : { kind: kindFlag }),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep=${res.edge.task_id}->${res.edge.depends_on_task_id} kind=${res.edge.dependency_kind} version=${res.taskVersion}`;
+        }
+        if (sub === "remove") {
+          verifyFlags(p, ["task", "on", "if-version"], [3, 4]);
+          const res = engine.removeDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep_removed=${taskArg}->${get(p.flags, "on")} version=${res.taskVersion}`;
+        }
+      }
+      if (action === "graph") {
+        verifyFlags(p, ["project"], 2);
+        const waves = engine.projectSchedule(get(p.flags, "project"));
+        if (waves.length === 0) return "EMPTY graph";
+        const lines: string[] = [];
+        for (const w of waves) {
+          const mode = w.wave === 1 ? "parallel" : "serial";
+          for (const item of w.tasks) {
+            const deps =
+              item.dependsOn.length > 0
+                ? ` deps=${item.dependsOn.join(",")}`
+                : "";
+            lines.push(
+              `WAVE ${w.wave} [${mode}] ${item.task.id} ${item.status} stage=${item.task.stage}${deps}`,
+            );
+          }
+        }
+        return lines.join("\n");
+      }
       if (action === "show") {
         verifyFlags(p, ["session"], 3);
         const sessionId = p.flags.get("session") ?? process.env.BITDESK_SESSION;
@@ -1394,6 +1751,65 @@ export function dispatch(args: string[], envHome?: string): string {
     }
 
     if (group === "inbox") {
+      if (action === "depend") {
+        const sub = p.words[2];
+        const positionalTask = p.words[3];
+        const namedTask = p.flags.get("task");
+        if (positionalTask && namedTask) {
+          throw new BitDeskError(
+            "USAGE",
+            "Provide task ID either as positional or --task, not both",
+            2,
+          );
+        }
+        const taskArg = positionalTask ?? namedTask;
+        usage(taskArg !== undefined, "Missing task ID");
+        if (sub === "add") {
+          verifyFlags(p, ["task", "on", "kind", "if-version"], [3, 4]);
+          const kindFlag = p.flags.get("kind");
+          const res = engine.addDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            ...(kindFlag === undefined ? {} : { kind: kindFlag }),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep=${res.edge.task_id}->${res.edge.depends_on_task_id} kind=${res.edge.dependency_kind} version=${res.taskVersion}`;
+        }
+        if (sub === "remove") {
+          verifyFlags(p, ["task", "on", "if-version"], [3, 4]);
+          const res = engine.removeDependency({
+            task: taskArg,
+            dependsOn: get(p.flags, "on"),
+            expectedVersion: nonnegativeInteger(
+              get(p.flags, "if-version"),
+              "if-version",
+            ),
+          });
+          return `OK dep_removed=${taskArg}->${get(p.flags, "on")} version=${res.taskVersion}`;
+        }
+      }
+      if (action === "graph") {
+        verifyFlags(p, ["project"], 2);
+        const waves = engine.projectSchedule(get(p.flags, "project"));
+        if (waves.length === 0) return "EMPTY graph";
+        const lines: string[] = [];
+        for (const w of waves) {
+          const mode = w.wave === 1 ? "parallel" : "serial";
+          for (const item of w.tasks) {
+            const deps =
+              item.dependsOn.length > 0
+                ? ` deps=${item.dependsOn.join(",")}`
+                : "";
+            lines.push(
+              `WAVE ${w.wave} [${mode}] ${item.task.id} ${item.status} stage=${item.task.stage}${deps}`,
+            );
+          }
+        }
+        return lines.join("\n");
+      }
       if (action === "show") {
         verifyFlags(p, ["session"], 3);
         const r = engine.message(sid(p.flags), p.words[2]!);

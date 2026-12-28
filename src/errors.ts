@@ -5,6 +5,7 @@ export type ErrorCode =
   | "NOT_FOUND"
   | "ALREADY_EXISTS"
   | "WRONG_STAGE"
+  | "BLOCKED_DEPENDENCY"
   | "ROLE_TAKEN"
   | "VERSION_CONFLICT"
   | "STALE_DRAFT"

@@ -177,7 +177,7 @@ echo "PASS feature lane E2E: research -> plan -> reject -> resolve -> approve ->
 DOC_ORIG="$("$EXE" doctor)"
 [[ "$DOC_ORIG" == *"integrity=ok fks=0"* && "$DOC_ORIG" == *"repos=1/1 perms=ok stale_runs=0"* ]]
 BACKUP_OUT="$("$EXE" backup --out "$TEMP/backup-smoke")"
-[[ "$BACKUP_OUT" == *"OK backup=$TEMP/backup-smoke schema=3"* ]]
+[[ "$BACKUP_OUT" == *"OK backup=$TEMP/backup-smoke schema=4"* ]]
 RESTORE_HOME="$TEMP/restored-home"
 [[ "$("$EXE" init --home "$RESTORE_HOME")" == OK* ]]
 printf 'stale-wal' > "$RESTORE_HOME/bitdesk.sqlite-wal"
@@ -185,7 +185,7 @@ printf 'stale-shm' > "$RESTORE_HOME/bitdesk.sqlite-shm"
 if "$EXE" restore "$TEMP/backup-smoke" --home "$RESTORE_HOME" > "$TEMP/restore-fail.out" 2>&1; then
   echo "unexpected success for unforced restore over existing DB" >&2; exit 1
 fi
-[[ "$("$EXE" restore "$TEMP/backup-smoke" --force --home "$RESTORE_HOME")" == "OK restored=$RESTORE_HOME schema=3"* ]]
+[[ "$("$EXE" restore "$TEMP/backup-smoke" --force --home "$RESTORE_HOME")" == "OK restored=$RESTORE_HOME schema=4"* ]]
 [[ ! -e "$RESTORE_HOME/bitdesk.sqlite-wal" && ! -e "$RESTORE_HOME/bitdesk.sqlite-shm" ]]
 DOC_RESTORED="$("$EXE" doctor --home "$RESTORE_HOME")"
 [[ "$DOC_RESTORED" == "$DOC_ORIG" ]]
@@ -195,7 +195,7 @@ echo "PASS backup, restore --force, and doctor verification"
 # Both 'bk' and 'bitdesk' binary names work + 'bk start' + 'bk next' auto-discovery.
 BITDESK_EXE="$ROOT/dist/bitdesk"
 [[ -x "$BITDESK_EXE" ]] || { echo "missing bitdesk symlink: $BITDESK_EXE" >&2; exit 1; }
-[[ "$("$BITDESK_EXE" version)" == "bk v0.1.0"* ]]
+[[ "$("$BITDESK_EXE" version)" == "bk v0.0.1"* ]]
 AUTO_HOME="$TEMP/auto-home"
 [[ "$("$BITDESK_EXE" init --home "$AUTO_HOME")" == OK* ]]
 AG_AUTO="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" agent register --name AutoB --provider cli)" agent)"
@@ -203,4 +203,10 @@ S_AUTO="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" session ensure --agent 
 START_OK="$("$BITDESK_EXE" start --home "$AUTO_HOME" --path "$TEMP/repo" --title "Auto" --goal "One-shot" --to "$S_AUTO" -- true)"
 [[ "$START_OK" == *"stage=building version=3 assigned=$S_AUTO:builder"* ]]
 [[ "$("$BITDESK_EXE" --home "$AUTO_HOME" next --session "$S_AUTO")" == *"NEXT bk work submit"* ]]
-echo "PASS bitdesk alias, bk start, session ensure, and bk next auto-discovery"
+TASK_AUTO="$(getfield "$START_OK" task)"
+PROJ_AUTO="$(getfield "$START_OK" project)"
+T_DEP="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" start --path "$TEMP/repo" --title "Downstream" --goal "After Auto" -- true)" task)"
+[[ "$("$BITDESK_EXE" --home "$AUTO_HOME" task depend add "$T_DEP" --on "$TASK_AUTO" --if-version 1)" == *"OK dep=$T_DEP->$TASK_AUTO"* ]]
+GRAPH_OUT="$("$BITDESK_EXE" --home "$AUTO_HOME" task graph --project "$PROJ_AUTO")"
+[[ "$GRAPH_OUT" == *"WAVE 1 [parallel] $TASK_AUTO"* && "$GRAPH_OUT" == *"WAVE 2 [serial] $T_DEP blocked"* ]]
+echo "PASS bitdesk alias, bk start, session ensure, bk next, and task graph"

@@ -379,7 +379,7 @@ test("CLI output is compact plain text and does not leak JSON", () => {
   );
   expect(project).toStartWith("OK project=");
   const version = dispatch(["version"], f.home);
-  expect(version).toBe(`bk v0.1.0 schema=${SCHEMA_VERSION}`);
+  expect(version).toBe(`bk v0.0.1 schema=${SCHEMA_VERSION}`);
   const agent = dispatch(
     ["agent", "register", "--name", "CLI builder", "--provider", "test"],
     f.home,
@@ -796,7 +796,9 @@ test("v1 database migrates cleanly to v2 with online backup and preserves data",
     errorCode(() => new Store({ home }), "SCHEMA_MISMATCH");
 
     const out = dispatch(["migrate"], home);
-    expect(out).toBe("OK schema=3 from=1 applied=2");
+    expect(out).toBe(
+      `OK schema=${SCHEMA_VERSION} from=1 applied=${SCHEMA_VERSION - 1}`,
+    );
     const files = readdirSync(home);
     expect(
       files.some((name) => name.startsWith("bitdesk.sqlite.bak-v1-")),
@@ -810,7 +812,7 @@ test("v1 database migrates cleanly to v2 with online backup and preserves data",
     expect(legacy.paused).toBe(0);
     expect(legacy.current_contract_id).toBeNull();
     expect(engine.doctor()).toEqual({
-      schema: 3,
+      schema: SCHEMA_VERSION,
       integrity: "ok",
       foreignKeyErrors: 0,
     });
@@ -819,7 +821,7 @@ test("v1 database migrates cleanly to v2 with online backup and preserves data",
         "SELECT count(*) AS count FROM events WHERE type='system.migrated'",
       )
       .get();
-    expect(migratedEvent?.count).toBe(2);
+    expect(migratedEvent?.count).toBe(SCHEMA_VERSION - 1);
     engine.close();
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -1301,4 +1303,124 @@ test("bk start, session ensure, and top-level bk next automate setup and discove
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("task dependency DAG enforces serial/parallel waves, blocks cycles and cross-project edges, and gates claim", () => {
+  const f = createFixture();
+  const team = setupTeam(f);
+  const t1 = team.task;
+  const t2 = f.engine.createTask({
+    project: team.project.id,
+    title: "Parallel task",
+    goal: "Can run in wave 1",
+    lane: "patch",
+  });
+  const t3 = f.engine.createTask({
+    project: team.project.id,
+    title: "Serial task",
+    goal: "Depends on T1 and T2",
+    lane: "patch",
+  });
+  const otherProj = f.engine.registerProject({
+    path: (() => {
+      const p2 = join(f.root, "repo2");
+      mkdirSync(p2);
+      execFileSync("git", ["init", "-q", p2]);
+      return p2;
+    })(),
+    name: "Other",
+  }).project;
+  const tOther = f.engine.createTask({
+    project: otherProj.id,
+    title: "Foreign task",
+    goal: "Cross project",
+  });
+
+  // Self-dependency and cross-project dependency rejected.
+  errorCode(
+    () =>
+      f.engine.addDependency({
+        task: t1.id,
+        dependsOn: t1.id,
+        expectedVersion: 0,
+      }),
+    "INVALID_INPUT",
+  );
+  errorCode(
+    () =>
+      f.engine.addDependency({
+        task: t3.id,
+        dependsOn: tOther.id,
+        expectedVersion: 0,
+      }),
+    "INVALID_INPUT",
+  );
+
+  // Add T3 -> T1 and T3 -> T2
+  f.engine.addDependency({
+    task: t3.id,
+    dependsOn: t1.id,
+    expectedVersion: 0,
+  });
+  f.engine.addDependency({
+    task: t3.id,
+    dependsOn: t2.id,
+    expectedVersion: 1,
+  });
+
+  // Cycle T1 -> T3 rejected.
+  errorCode(
+    () =>
+      f.engine.addDependency({
+        task: t1.id,
+        dependsOn: t3.id,
+        expectedVersion: 0,
+      }),
+    "INVALID_INPUT",
+  );
+
+  // Schedule has Wave 1 (T1, T2 parallel/ready) and Wave 2 (T3 serial/blocked).
+  const waves = f.engine.projectSchedule(team.project.id);
+  expect(waves).toHaveLength(2);
+  expect(waves[0]!.wave).toBe(1);
+  expect(waves[0]!.tasks.map((x) => x.task.id)).toEqual([t1.id, t2.id]);
+  expect(waves[0]!.tasks.every((x) => x.status === "ready")).toBe(true);
+  expect(waves[1]!.wave).toBe(2);
+  expect(waves[1]!.tasks[0]!.task.id).toBe(t3.id);
+  expect(waves[1]!.tasks[0]!.status).toBe("blocked");
+
+  // Claiming T3 while T1/T2 are unverified is blocked.
+  f.engine.assign({
+    task: t3.id,
+    session: team.builderSession.id,
+    role: "builder",
+    expectedVersion: 2,
+  });
+  errorCode(
+    () =>
+      f.engine.claim({
+        task: t3.id,
+        session: team.builderSession.id,
+        role: "builder",
+      }),
+    "BLOCKED_DEPENDENCY",
+  );
+
+  // Removing dependencies unblocks claim.
+  f.engine.removeDependency({
+    task: t3.id,
+    dependsOn: t1.id,
+    expectedVersion: 3,
+  });
+  f.engine.removeDependency({
+    task: t3.id,
+    dependsOn: t2.id,
+    expectedVersion: 4,
+  });
+  const claimed = f.engine.claim({
+    task: t3.id,
+    session: team.builderSession.id,
+    role: "builder",
+  });
+  expect(claimed.status).toBe("active");
 });

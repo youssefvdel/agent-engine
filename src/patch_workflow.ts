@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { allowlistedEnv, hashAllowlistedEnv } from "./checks.ts";
+import { assertDependenciesSatisfied } from "./dependencies.ts";
 import { OPERATOR_SESSION, digest, makeId, utc, type Store } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
 import {
@@ -310,6 +311,7 @@ export function workSubmit(
 
     const session = getSessionChecked(store, sessionId);
     const task = getTaskChecked(store, taskId);
+    assertDependenciesSatisfied(store, task.id, "submit work");
     requireActiveRole(store, task.id, session.id, "builder");
     ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
     ensure(
@@ -662,6 +664,7 @@ export function reviewFindingAdd(
     );
 
     const task = getTaskChecked(store, artifact.task_id);
+    assertDependenciesSatisfied(store, task.id, "approve review");
     requireActiveRole(store, task.id, session.id, "judge");
     ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
     const expectedStage =
@@ -894,6 +897,7 @@ export function reviewApprove(
     );
 
     const task = getTaskChecked(store, artifact.task_id);
+    assertDependenciesSatisfied(store, task.id, "approve review");
     requireActiveRole(store, task.id, session.id, "judge");
     ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
     if (task.version !== expectedVer) {
@@ -1162,6 +1166,7 @@ export function reviewReject(
     );
 
     const task = getTaskChecked(store, artifact.task_id);
+    assertDependenciesSatisfied(store, task.id, "approve review");
     requireActiveRole(store, task.id, session.id, "judge");
     ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
     if (task.version !== expectedVer) {
@@ -1376,6 +1381,7 @@ export function deliverTask(
       6,
     );
     const task = getTaskChecked(store, taskId);
+    assertDependenciesSatisfied(store, task.id, "submit work");
     ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
     if (task.version !== expectedVer) {
       throw new BitDeskError(

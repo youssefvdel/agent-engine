@@ -4,6 +4,15 @@ import {
   runAllChecks,
   runSingleCheck,
 } from "./checks.ts";
+import {
+  addTaskDependency,
+  assertDependenciesSatisfied,
+  computeProjectSchedule,
+  removeTaskDependency,
+  unmetDependencies,
+  type ScheduleWave,
+  type UnmetDependency,
+} from "./dependencies.ts";
 import { Store, OPERATOR_SESSION, digest, makeId, utc } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
 import {
@@ -1492,6 +1501,7 @@ export class Engine {
         "Task is terminal",
         4,
       );
+      assertDependenciesSatisfied(this.store, task.id, "claim role");
       const item = this.liveAssignment(task.id, targetRole);
       ensure(
         item,
@@ -1604,6 +1614,7 @@ export class Engine {
         "Task is terminal",
         4,
       );
+      assertDependenciesSatisfied(this.store, task.id, "claim role");
       const item = this.liveAssignment(task.id, targetRole);
       ensure(item, "NOT_FOUND", "No live role assignment to revoke", 3);
       const stamp = utc();
@@ -2127,6 +2138,32 @@ export class Engine {
         "SELECT * FROM delivery_records WHERE task_id=? ORDER BY created_at DESC LIMIT 1",
       )
       .get(identifier(taskId, "task"));
+  }
+
+  addDependency(input: {
+    task: string;
+    dependsOn: string;
+    kind?: string;
+    expectedVersion: number;
+  }) {
+    return addTaskDependency(this.store, input);
+  }
+
+  removeDependency(input: {
+    task: string;
+    dependsOn: string;
+    expectedVersion: number;
+  }) {
+    return removeTaskDependency(this.store, input);
+  }
+
+  unmetDependencies(taskId: string): UnmetDependency[] {
+    return unmetDependencies(this.store, taskId);
+  }
+
+  projectSchedule(projectId: string): ScheduleWave[] {
+    this.project(projectId);
+    return computeProjectSchedule(this.store, projectId);
   }
 
   ensureProject(input: { path: string; name?: string }): ProjectRow {
