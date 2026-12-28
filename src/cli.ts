@@ -26,6 +26,7 @@ import { Engine } from "./engine.ts";
 import { BitDeskError, classify } from "./errors.ts";
 import { SCHEMA_VERSION } from "./migrations.ts";
 import { isRoleCategory, roleInboxNotice } from "./role_queues.ts";
+import { handleSimpleRoleAdd, handleSimpleRoleCommand } from "./role_simple.ts";
 import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
 import { startWebServer } from "./web_server.ts";
 
@@ -89,6 +90,7 @@ function dispatchCore(
       action === "inbox" ||
       action === "next" ||
       action === "claim" ||
+      action === "add" ||
       p.bools.has("help")
     ) {
       if (!action || action === "help" || p.bools.has("help")) {
@@ -98,6 +100,10 @@ function dispatchCore(
       const store = new Store(home === undefined ? {} : { home });
       const engine = new Engine(store);
       try {
+        if (action === "add") {
+          const added = handleSimpleRoleAdd(group, p, engine);
+          if (added !== null) return added;
+        }
         const direct = handleRoleDirect(group, action, p, engine);
         if (direct !== null) return direct;
       } finally {
@@ -133,6 +139,14 @@ function dispatchCore(
   }
   if (group === "web" && !action) {
     throw new BitDeskError("INTERNAL", "Use dispatchAsync for web", 9);
+  }
+  if (
+    !skipRoleRewrite &&
+    group &&
+    isRoleCategory(group) &&
+    action === "finish"
+  ) {
+    throw new BitDeskError("INTERNAL", "Use dispatchAsync for finish", 9);
   }
 
   const home = envHome ?? p.flags.get("home");
@@ -789,6 +803,22 @@ async function dispatchAsyncCore(
       `Command '${group}' was removed; use '${LEGACY_REDIRECTS[group]}'`,
       2,
     );
+  }
+  if (
+    !skipRoleRewrite &&
+    group &&
+    isRoleCategory(group) &&
+    (action === "add" || action === "finish")
+  ) {
+    const home = envHome ?? p.flags.get("home");
+    const store = new Store(home === undefined ? {} : { home });
+    const engine = new Engine(store);
+    try {
+      const res = await handleSimpleRoleCommand(group, action, p, engine);
+      if (res !== null) return res;
+    } finally {
+      store.close();
+    }
   }
   if (group === "check" && action === "run" && !p.bools.has("help")) {
     verifyFlags(p, ["task", "check", "all", "session"], [2, 3]);

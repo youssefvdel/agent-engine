@@ -55,35 +55,31 @@ export function roleHelp(category: RoleCategory): string {
     case "lead":
       return `bk lead <command> (orchestrator lane)
   inbox [--project ID] [--session ID]
-  next [TASK] --session ID | claim [TASK] --session ID
-  start ... | task ... | contract ... | project ...`;
+  finish [TASK] [--kind merge|handoff|deploy] [--ref REF] [--note N]
+  start ... | task ... | contract ... | project ... | next [TASK] | claim [TASK]`;
     case "explore":
       return `bk explore <command> (explorer lane)
   inbox [--project ID] [--session ID]
-  next [TASK] --session ID | claim [TASK] --session ID
-  add [TASK] --key K --source S --text D [--req R] [--session ID]
-  submit [TASK] --summary S [--if-version N] [--session ID]`;
+  add [TASK] [--source S] [--req R] (--text D | --file BATCH) [--session ID]
+  finish [TASK] --summary S [--session ID]
+  (advanced: next | claim | submit)`;
     case "plan":
       return `bk plan <command> (planner lane)
   inbox [--project ID] [--session ID]
-  next [TASK] --session ID | claim [TASK] --session ID
-  step add [TASK] --key K --title T --text D [--reqs K1,K2] [--session ID]
-  step list [TASK] [--session ID]
-  submit [TASK] --summary S [--if-version N] [--session ID]`;
+  add [TASK] [--title T] [--reqs K1,K2] (--text D | --file BATCH) [--session ID]
+  finish [TASK] --summary S [--session ID]
+  (advanced: next | claim | step add|list | submit)`;
     case "build":
       return `bk build <command> (builder lane)
   inbox [--project ID] [--session ID]
-  next [TASK] --session ID | claim [TASK] --session ID
-  submit [TASK] --summary S [--if-version N] --session ID [--worktree PATH]
-  check run [TASK] (--check KEY | --all) [--session ID] | check list [TASK]`;
+  finish [TASK] --summary S [--worktree PATH] --session ID  (submit + run checks)
+  (advanced: next | claim | submit | check run|list|recover)`;
     case "review":
       return `bk review <command> (judge lane)
   inbox [--project ID] [--session ID]
-  next [TASK] --session ID | claim [TASK] --session ID
-  show <PL-*|W-*> [--session ID]
-  finding add ID --severity blocker|major|minor --text D [--req R] --session ID
-  finding resolve --finding F-... --artifact ID --resolution fixed|wontfix --text D
-  approve|reject ID --note N [--if-version N] --session ID`;
+  add [ID] [--severity blocker|major|minor] [--req R] (--text D | --file BATCH) --session ID
+  finish [ID] (--approve | --reject) --note N --session ID
+  (advanced: show <PL-*|W-*> | next | claim | finding add|resolve)`;
   }
 }
 
@@ -122,7 +118,8 @@ export function rewriteRoleArgs(args: string[]): {
   const rest = [...prefix, ...args.slice(idx + 2)];
   if (!group || !isRoleCategory(group) || !action) return null;
   if (action === "inbox" || action === "next" || action === "help") return null;
-  if (action === "claim") return null;
+  if (action === "claim" || action === "add" || action === "finish")
+    return null;
   if (group === "explore" && (action === "add" || action === "submit")) {
     return { category: group, targetArgs: ["research", action, ...rest] };
   }

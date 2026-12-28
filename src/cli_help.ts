@@ -1,12 +1,12 @@
 export const TOP_HELP = `bk (bitdesk) v0.0.1 — local task, review & check desk for AI agents
 usage: bk <lane|command> [<args>] [--help]
 
-Role lanes (one canonical command per action):
-  lead       Orchestrator lane: inbox, next, claim, start, task, contract, project
-  explore    Explorer lane: inbox, next, claim, add, submit
-  plan       Planner lane: inbox, next, claim, step add|list, submit
-  build      Builder lane: inbox, next, claim, submit, check run|list|recover
-  review     Judge lane: inbox, next, claim, show, finding, approve, reject
+Role lanes (unified inbox / add / finish across every role):
+  lead       inbox, finish (seal/deliver), start, task, contract, project
+  explore    inbox, add (1 or --file batch), finish (-> plan)
+  plan       inbox, add (1 or --file batch), finish (-> review)
+  build      inbox, finish (commit + checks -> review)
+  review     inbox, add (findings), finish (--approve|--reject), show
 
 Shared commands:
   status     Show current session, active task, and unread inbox count

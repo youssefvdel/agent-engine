@@ -1,7 +1,31 @@
 # BitDesk (`bk`) — Implemented Command Reference
 
-> This document describes the **actual implemented CLI** in `src/cli.ts`, `src/cli_roles.ts`, `src/cli_workflow.ts`, and `src/cli_help.ts` (v0.0.1, schema v4).
+> This document describes the **actual implemented CLI** in `src/cli.ts`, `src/cli_roles.ts`, `src/role_simple.ts`, `src/cli_workflow.ts`, and `src/cli_help.ts` (v0.0.1, schema v4).
 > Legacy flat commands (`bk start`, `bk task`, `bk contract`, `bk project`, `bk research`, `bk work`, `bk check`) have been **removed** so there is **one canonical way** to run every action.
+
+---
+
+## Unified 3-Verb Workflow (`inbox` · `add` · `finish`)
+
+Every role lane shares the exact same simple rhythm. Keys (`R1`, `S1`), task IDs, current review artifacts, offered-role `claim`, and `--if-version` are all **auto-generated or auto-resolved** when omitted:
+
+| Role | `inbox` | `add` *(1 item or `--file` batch separated by `---`)* | `finish` |
+| --- | --- | --- | --- |
+| **`bk lead`** | waiting tasks (`draft`/`verified`) + unread | *(use `contract req/check` for multi-req)* | seals contract (if `draft`) or delivers (if `verified`) |
+| **`bk explore`** | waiting tasks (`researching`) + unread | `bk explore add [--source S] [--req R] (--text D \| --file F)` | `bk explore finish --summary S` → `planning` |
+| **`bk plan`** | waiting tasks (`planning`) + unread | `bk plan add [--title T] [--reqs K1,K2] (--text D \| --file F)` | `bk plan finish --summary S` → `plan_review` |
+| **`bk build`** | waiting tasks (`building`/`verifying`) + unread | — | `bk build finish --summary S` *(submit + run all checks)* → `work_review` |
+| **`bk review`** | waiting tasks (`plan_review`/`work_review`) + unread | `bk review add [--severity S] (--text D \| --file F)` | `bk review finish (--approve \| --reject) --note N` |
+
+**Batch `--file` format (zero JSON):**
+```md
+source: src/auth.ts:10
+req: REQ-1
+Expiry checked here without skew tolerance.
+---
+source: tests/auth.test.ts
+No test covers refresh within 30s of expiry.
+```
 
 ---
 

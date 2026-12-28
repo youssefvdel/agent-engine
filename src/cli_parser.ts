@@ -51,10 +51,19 @@ const ALLOWED = new Set([
   "path",
   "host",
   "port",
+  "file",
   "on",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["optional", "all", "revise", "force", "help"]);
+const BOOLEAN_FLAGS = new Set([
+  "optional",
+  "all",
+  "revise",
+  "force",
+  "approve",
+  "reject",
+  "help",
+]);
 
 export type Parsed = {
   words: string[];
