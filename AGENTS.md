@@ -15,18 +15,18 @@ The name BitDesk is provisional. Build no dashboard or daemon until the CLI core
 - Never emit raw large logs or JSON by default.
 - Roles are task-scoped assignments, not permanent properties of agent identities.
 - Keep business logic independent of CLI parsing and future OpenCode/MCP adapters.
+- Keep modules single-purpose and refactor duplicated guards/helpers into shared modules instead of leaving monoliths or copy-pasted patches.
 - All mutations use short `BEGIN IMMEDIATE` SQLite transactions and durable event records.
 - Every external input must be validated before mutation. Runtime data is not trusted merely because TypeScript types compile.
 - Use prepared SQL, argv-based subprocesses and exact Git roots. Never interpolate model text into shell commands.
-- No code review/self-approval claims: reviews and executable checks are NOT implemented in v0.1.
 - No network-accessible server, strong auth or sandbox is present: cooperative same-user only.
 - Never modify `~/.config/opencode`, `~/Projects/agent-design`, or other existing projects without explicit authorization.
 
 ## Mandatory test gates (Bun 1.5)
 ```sh
 ~/.bun/bin/bun check --no-script
-~/.bun/bin/bun lint --no-script --type-aware --max-warnings 0 src tests
-~/.bun/bin/bun fmt --check src tests
+~/.bun/bin/bun lint --no-script --type-aware --max-warnings 0 adapters src tests scripts/benchmark.ts
+~/.bun/bin/bun fmt --check adapters src tests scripts/benchmark.ts
 ~/.bun/bin/bun test
 python3 tests/schema_audit.py
 ~/.bun/bin/bun run build

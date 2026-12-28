@@ -17,7 +17,6 @@ import type {
   CheckRunRow,
   DeliveryRecordRow,
   FindingRow,
-  IdempotencyRecordRow,
   RepositoryBindingRow,
   RequirementRow,
   ReviewDraftFindingRow,
@@ -28,144 +27,23 @@ import type {
 } from "./model.ts";
 import { readObjectExcerpt } from "./objects.ts";
 import {
+  appendEvent,
+  checkIdempotencyReplay,
+  extractField,
+  getSessionChecked,
+  getTaskChecked,
+  requireActiveRole,
+  saveIdempotencyRecord,
+  touchSession,
+} from "./workflow_common.ts";
+import {
   deliveryKind,
   identifier,
   keyName,
   nonempty,
   nonnegativeInteger,
   severity,
-  type Role,
 } from "./validation.ts";
-
-export function checkIdempotencyReplay(
-  store: Store,
-  input: {
-    sessionId: string;
-    operation: string;
-    key: string | undefined;
-    payload: unknown;
-  },
-):
-  | { hit: true; outputText: string; inputSha: string }
-  | { hit: false; inputSha: string } {
-  const inputSha = digest(JSON.stringify(input.payload));
-  if (input.key === undefined) return { hit: false, inputSha };
-  const key = identifier(input.key, "idempotency key");
-  const existing = store.db
-    .query<IdempotencyRecordRow, [string, string, string]>(
-      "SELECT * FROM idempotency_records WHERE session_id=? AND operation=? AND idempotency_key=?",
-    )
-    .get(input.sessionId, input.operation, key);
-  if (!existing) return { hit: false, inputSha };
-  if (existing.input_sha256 !== inputSha) {
-    throw new BitDeskError(
-      "IDEMPOTENCY_CONFLICT",
-      `Idempotency key ${key} already used with different inputs`,
-      5,
-    );
-  }
-  return { hit: true, outputText: existing.output_text, inputSha };
-}
-
-export function saveIdempotencyRecord(
-  store: Store,
-  input: {
-    sessionId: string;
-    operation: string;
-    key: string | undefined;
-    inputSha: string;
-    outputText: string;
-    createdAt: string;
-  },
-): void {
-  if (input.key === undefined) return;
-  const key = identifier(input.key, "idempotency key");
-  store.db
-    .query(
-      "INSERT INTO idempotency_records(session_id,operation,idempotency_key,input_sha256,output_text,created_at) VALUES (?,?,?,?,?,?)",
-    )
-    .run(
-      input.sessionId,
-      input.operation,
-      key,
-      input.inputSha,
-      input.outputText,
-      input.createdAt,
-    );
-}
-
-function getSessionChecked(store: Store, sessionId: string): SessionRow {
-  const id = identifier(sessionId, "session");
-  const s = store.db
-    .query<SessionRow, [string]>("SELECT * FROM sessions WHERE id=?")
-    .get(id);
-  ensure(s, "NOT_FOUND", `Session ${id} not found`, 3);
-  ensure(s.status === "active", "ROLE_DENIED", "Session not active", 6);
-  const a = store.db
-    .query<{ enabled: number }, [string]>(
-      "SELECT enabled FROM agents WHERE id=?",
-    )
-    .get(s.agent_id);
-  ensure(a && a.enabled === 1, "ROLE_DENIED", "Agent disabled", 6);
-  return s;
-}
-
-function getTaskChecked(store: Store, taskId: string): TaskRow {
-  const id = identifier(taskId, "task");
-  const t = store.db
-    .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
-    .get(id);
-  ensure(t, "NOT_FOUND", `Task ${id} not found`, 3);
-  return t;
-}
-
-function requireActiveRole(
-  store: Store,
-  taskId: string,
-  sessionId: string,
-  expectedRole: Role,
-): AssignmentRow {
-  const row = store.db
-    .query<AssignmentRow, [string, string, string]>(
-      "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND role=? AND status='active'",
-    )
-    .get(taskId, sessionId, expectedRole);
-  ensure(
-    row,
-    "ROLE_DENIED",
-    `Session has no active ${expectedRole} assignment on task`,
-    6,
-  );
-  ensure(
-    row.lease_expires_at > utc(),
-    "LEASE_EXPIRED",
-    "Assignment expired; request reassignment",
-    6,
-  );
-  return row;
-}
-
-function touchSession(store: Store, sessionId: string, stamp: string): void {
-  if (sessionId === OPERATOR_SESSION) return;
-  store.db
-    .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
-    .run(stamp, sessionId);
-}
-
-function appendEvent(
-  store: Store,
-  taskId: string | null,
-  actorSessionId: string,
-  type: string,
-  payload: object,
-  stamp: string,
-): void {
-  store.db
-    .query(
-      "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
-    )
-    .run(taskId, actorSessionId, type, JSON.stringify(payload), stamp);
-}
 
 function latestPlanForTask(store: Store, taskId: string): ArtifactRow | null {
   return store.db
@@ -173,11 +51,6 @@ function latestPlanForTask(store: Store, taskId: string): ArtifactRow | null {
       "SELECT * FROM artifacts WHERE task_id=? AND kind='plan' ORDER BY revision DESC LIMIT 1",
     )
     .get(taskId);
-}
-
-function extractField(outputText: string, key: string): string | null {
-  const match = new RegExp(`(?:^|\\s)${key}=([^\\s]+)`).exec(outputText);
-  return match?.[1] ?? null;
 }
 
 export type WorkSubmitResult = {

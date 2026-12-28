@@ -3,7 +3,6 @@ import { BitDeskError, ensure } from "./errors.ts";
 import type {
   AcceptanceCheckRow,
   ArtifactRow,
-  AssignmentRow,
   CheckRunRow,
   ContractDraftRow,
   FindingResolutionRow,
@@ -14,20 +13,25 @@ import type {
   ResearchDraftItemRow,
   ResearchDraftRow,
   ReviewRow,
-  SessionRow,
   TaskRow,
 } from "./model.ts";
 import {
+  appendEvent,
   checkIdempotencyReplay,
+  extractField,
+  getSessionChecked,
+  getTaskChecked,
+  requireActiveRole,
+  requireAnyActiveAssignment,
   saveIdempotencyRecord,
-} from "./patch_workflow.ts";
+  touchSession,
+} from "./workflow_common.ts";
 import {
   identifier,
   keyName,
   nonempty,
   nonnegativeInteger,
   resolution,
-  type Role,
 } from "./validation.ts";
 
 type StoredPlanStep = {
@@ -42,116 +46,6 @@ type StoredPlanBody = {
   summary?: string;
   steps?: StoredPlanStep[];
 };
-
-function getSessionChecked(store: Store, sessionId: string): SessionRow {
-  const id = identifier(sessionId, "session");
-  const s = store.db
-    .query<SessionRow, [string]>("SELECT * FROM sessions WHERE id=?")
-    .get(id);
-  ensure(s, "NOT_FOUND", `Session ${id} not found`, 3);
-  ensure(s.status === "active", "ROLE_DENIED", "Session not active", 6);
-  const a = store.db
-    .query<{ enabled: number }, [string]>(
-      "SELECT enabled FROM agents WHERE id=?",
-    )
-    .get(s.agent_id);
-  ensure(a && a.enabled === 1, "ROLE_DENIED", "Agent disabled", 6);
-  return s;
-}
-
-function getTaskChecked(store: Store, taskId: string): TaskRow {
-  const id = identifier(taskId, "task");
-  const t = store.db
-    .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
-    .get(id);
-  ensure(t, "NOT_FOUND", `Task ${id} not found`, 3);
-  return t;
-}
-
-function requireActiveRole(
-  store: Store,
-  taskId: string,
-  sessionId: string,
-  expectedRole: Role,
-): AssignmentRow {
-  const row = store.db
-    .query<AssignmentRow, [string, string, string]>(
-      "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND role=? AND status='active'",
-    )
-    .get(taskId, sessionId, expectedRole);
-  ensure(
-    row,
-    "ROLE_DENIED",
-    `Session has no active ${expectedRole} assignment on task`,
-    6,
-  );
-  ensure(
-    row.lease_expires_at > utc(),
-    "LEASE_EXPIRED",
-    "Assignment expired; request reassignment",
-    6,
-  );
-  return row;
-}
-
-function requireAnyActiveAssignment(
-  store: Store,
-  taskId: string,
-  sessionId: string,
-): AssignmentRow {
-  const rows = store.db
-    .query<AssignmentRow, [string, string]>(
-      "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND status='active'",
-    )
-    .all(taskId, sessionId);
-  ensure(
-    rows.length > 0,
-    "ROLE_DENIED",
-    "Session has no active assignment on task",
-    6,
-  );
-  ensure(
-    rows.length === 1,
-    "INVALID_INPUT",
-    "Session holds multiple active roles on task; pass --role",
-    2,
-  );
-  const row = rows[0]!;
-  ensure(
-    row.lease_expires_at > utc(),
-    "LEASE_EXPIRED",
-    "Assignment expired; request reassignment",
-    6,
-  );
-  return row;
-}
-
-function touchSession(store: Store, sessionId: string, stamp: string): void {
-  if (sessionId === OPERATOR_SESSION) return;
-  store.db
-    .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
-    .run(stamp, sessionId);
-}
-
-function appendEvent(
-  store: Store,
-  taskId: string | null,
-  actorSessionId: string,
-  type: string,
-  payload: object,
-  stamp: string,
-): void {
-  store.db
-    .query(
-      "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
-    )
-    .run(taskId, actorSessionId, type, JSON.stringify(payload), stamp);
-}
-
-function extractField(outputText: string, key: string): string | null {
-  const match = new RegExp(`(?:^|\\s)${key}=([^\\s]+)`).exec(outputText);
-  return match?.[1] ?? null;
-}
 
 function findActiveResearchDraft(
   store: Store,
