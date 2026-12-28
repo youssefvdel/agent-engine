@@ -1,0 +1,32 @@
+# Implementation handoff — resume here
+Date: 2026-12-28. Project: ~/Projects/agent-engine (Y:\Projects\agent-engine). Temporary name Meldrail; MUST choose and apply a collision-checked final name before release. User wants continuous implementation, CLI first, compact text, strict TypeScript + Bun 1.5, no speculative code or fake completion.
+
+## Current verified baseline
+15 Bun tests / 70 assertions passed, zero type errors and type-aware lint problems, compiled CLI smoke and two cross-process race tests passed. Target SQL 29 tables / 35 invariant checks passed. Actual migration 1 implements only collaboration foundation. Project is not yet a Git repository. No live OpenCode configuration changes authorized. Read AGENTS.md, README.md, docs/ARCHITECTURE.md, DATA_MODEL.md, CLI_PROTOCOL.md, WORKFLOWS.md, SECURITY_RECOVERY.md, TRACEABILITY.md, ARCHITECTURE_REVIEW.md and actual src before changing anything. Existing docs contain some stale statements; executable tests and source take precedence.
+
+## Execution order (finish each slice, test, review, then proceed)
+1. Initialize local Git after inspecting .gitignore and secrets; checkpoint baseline, no remote push. Review foundation gaps: session impersonation (cooperative trust), multiple roles per session ambiguity, lease fencing, message recipient scope, full message retrieval/pagination, invalid paths, bounded output, migration integrity. Add regression tests.
+2. Contract slice: incremental migration 2, never rewrite installed migration 1. Versioned drafts scoped to task/session; typed runtime validation; CLI contract start/show, req add/remove, check add/remove (argv not shell, explicit requirement links, timeout, working directory policy), seal with expected draft/task version. Require nonempty goal, unique keys, every mandatory requirement covered by a mandatory check, explicit research waiver. Seal immutable normalized rows atomically with task transition/event. Test empty/incomplete/duplicate/stale/cross-task/unauthorized submissions, concurrent edits, rollback and migration from v1.
+3. Research and plan: incremental migration; bounded draft fields and evidence refs, research submit transitions to planning, plan steps map requirements and checks, risks and alternatives, submit immutable revision bound to contract. CLI next returns exact role-specific action and IDs. Test stale lease, incomplete coverage, wrong stage, duplicate submission and retry.
+4. Independent plan review: judge assignment required, different agent identity from author, exact artifact hash/revision, structured findings and verdict. Approve moves to building; reject moves to planning with findings; resubmission new revision. No direct stage override. Test self-review across sessions, stale approvals, unresolved blockers, concurrent review.
+5. Git/work: bind repository root, capture clean commit/tree and object format; never trust model-reported hashes. Work submission requires current approved plan and fenced builder; immutable work artifact and snapshot. Handle dirty/untracked files, detached HEAD, missing objects, moved repo, worktree and submodule policy explicitly. No automatic push or destructive checkout. Test actual temporary Git repos.
+6. Acceptance runner: operator-approved argv only, no shell interpolation; reserve run in transaction, execute outside transaction on isolated exact snapshot, bounded output/time, process tree cancellation, environment fingerprint and evidence hashes. Finalize with CAS on reservation/task/snapshot/lease. Failed required check returns to building; infrastructure failure distinct and bounded. Recovery for abandoned runs, duplicate workers, timeout, output flooding, stale results. Do not claim sandbox security.
+7. Work review and delivery: judge verifies exact current work/snapshot/check evidence, independent identity, findings resolved, all mandatory checks passed. Reject returns to building; approve verified; explicit operator delivery records target and rechecks current evidence. Builder cannot mark done. Test full happy path and rejection/repair, stale evidence, cancellation, dependency cycles, pause/resume and retry budgets.
+8. Recovery and operations: durable idempotency for mutations, lease renewal/revocation, backup/restore, migration rollback safety, doctor, bounded pagination, redaction, crash injection between DB commit and output/external execution. Keep SQLite on Linux local filesystem, not SMB. Document trust boundary.
+9. OpenCode adapter: inspect actual v2.6.7 API and test in isolated config; CLI remains source of truth. Map sessions/roles, deliver inbox notifications with durable ACK, prevent duplicate wakeups and loops. No live config edits without permission. External ChatGPT judge via explicit bridge/polling; do not promise autonomous wakeup without supported API.
+10. Final naming: research executable/package/repo/trademark collisions, ask user to choose if needed; rename package/bin/env vars/state path/docs/tests consistently, provide migration or alias if existing state requires it. No public release/push without approval.
+11. Final audit: trace each user goal to CLI input, validation, role/stage guard, SQL transaction, event, output, failure and test; reverse trace every table/command to requirement. Run full suite and compiled executable in fresh and migrated DBs. Measure startup/RSS/output size and compare representative workflow against YAML baseline. Record actual evidence and unresolved limitations. Do not claim 100% correctness.
+
+## Mandatory gates after every slice
+Use ~/.bun/bin/bun (1.5.0), not default older PATH version:
+- bun check --no-script
+- bun lint --no-script --type-aware --max-warnings 0 src tests
+- bun fmt --check src tests
+- bun test
+- python3 tests/schema_audit.py
+- bun run build
+- bash tests/cli_smoke.sh
+Add tests before declaring any new feature complete. Use synthetic fixtures only. Update README actual capabilities, traceability and this handoff after each slice; record commands/results and Git checkpoint. No dashboard before CLI core. Default output short structured text, no JSON dumps; explicit detail retrieval when necessary. Keep core services independent of CLI/adapter.
+
+## Resume point
+Start at step 1, then contract slice. No implementation beyond baseline was completed in the last turn. The full target schema is a design reference, not a production migration. Do not simply deploy all 29 tables or mark unimplemented commands as successful.
