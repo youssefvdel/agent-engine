@@ -14,19 +14,85 @@ import {
   usage,
   verifyFlags,
 } from "./cli_parser.ts";
+import {
+  extractRoleFlags,
+  handleRoleDirect,
+  rewriteRoleArgs,
+  roleHelp,
+} from "./cli_roles.ts";
 import { dispatchWorkflowGroup, formatTaskNext } from "./cli_workflow.ts";
 import { Store, homePath } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { BitDeskError, classify } from "./errors.ts";
 import { SCHEMA_VERSION } from "./migrations.ts";
+import { isRoleCategory, roleInboxNotice } from "./role_queues.ts";
 import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
 import { startWebServer } from "./web_server.ts";
 
 export { parseCliArgs } from "./cli_parser.ts";
 
+function appendNoticeIfRole(
+  output: string,
+  category: string,
+  args: string[],
+  envHome?: string,
+): string {
+  if (!isRoleCategory(category)) return output;
+  const flags = extractRoleFlags(args);
+  const home = envHome ?? flags.get("home");
+  try {
+    const store = new Store(home === undefined ? {} : { home });
+    try {
+      const session = flags.get("session") ?? process.env.BITDESK_SESSION;
+      const notice = roleInboxNotice(store, category, session);
+      return notice.text ? `${output}\n${notice.text}` : output;
+    } finally {
+      store.close();
+    }
+  } catch {
+    return output;
+  }
+}
+
 export function dispatch(args: string[], envHome?: string): string {
+  return dispatchCore(args, envHome, false);
+}
+
+function dispatchCore(
+  args: string[],
+  envHome: string | undefined,
+  skipRoleRewrite: boolean,
+): string {
   const p = parseCliArgs(args);
   const [group, action] = p.words;
+  if (!skipRoleRewrite && group && isRoleCategory(group)) {
+    if (
+      !action ||
+      action === "help" ||
+      action === "inbox" ||
+      action === "next" ||
+      action === "claim" ||
+      p.bools.has("help")
+    ) {
+      if (!action || action === "help" || p.bools.has("help")) {
+        return roleHelp(group);
+      }
+      const home = envHome ?? p.flags.get("home");
+      const store = new Store(home === undefined ? {} : { home });
+      const engine = new Engine(store);
+      try {
+        const direct = handleRoleDirect(group, action, p, engine);
+        if (direct !== null) return direct;
+      } finally {
+        store.close();
+      }
+    }
+    const rewritten = rewriteRoleArgs(args);
+    if (rewritten) {
+      const out = dispatchCore(rewritten.targetArgs, envHome, true);
+      return appendNoticeIfRole(out, rewritten.category, args, envHome);
+    }
+  }
   if (!group || group === "help") {
     if (action) {
       const topic = formatHelp(action);
@@ -684,6 +750,19 @@ export async function dispatchAsync(
   args: string[],
   envHome?: string,
 ): Promise<string> {
+  const rewritten = rewriteRoleArgs(args);
+  if (rewritten) {
+    const out = await dispatchAsyncCore(rewritten.targetArgs, envHome, true);
+    return appendNoticeIfRole(out, rewritten.category, args, envHome);
+  }
+  return dispatchAsyncCore(args, envHome, false);
+}
+
+async function dispatchAsyncCore(
+  args: string[],
+  envHome: string | undefined,
+  skipRoleRewrite: boolean,
+): Promise<string> {
   const p = parseCliArgs(args);
   const [group, action] = p.words;
   if (group === "check" && action === "run" && !p.bools.has("help")) {
@@ -751,7 +830,7 @@ export async function dispatchAsync(
     });
     return "OK web stopped";
   }
-  return dispatch(args, envHome);
+  return dispatchCore(args, envHome, skipRoleRewrite);
 }
 
 if (import.meta.main) {

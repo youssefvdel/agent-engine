@@ -1,12 +1,20 @@
 export const TOP_HELP = `bk (bitdesk) v0.0.1 — local Git-like task, review & check desk for AI agents
 usage: bk <command> [<args>] [--help]
 
-Start & inspect (one canonical command per action):
+Start & inspect:
+  lead       Orchestrator lane: inbox, start, task, contract, graph, deliver
+  explore    Explorer lane: inbox, next, claim, add, submit
+  plan       Planner lane: inbox, next, claim, step add|list, submit
+  build      Builder lane: inbox, next, claim, submit, check run|list
+  review     Judge lane: inbox, next, claim, show, finding, approve, reject
+
+Shared commands:
   start      Auto-init repo, create task + contract, optionally assign
   status     Show current session, active task, and unread inbox count
   next       Show the single next action for your active task
   show       Inspect any ID (T-*, P-*, PL-*, W-*, CR-*, M-*, or sha256)
   log        Show task event history
+  web        Launch the local human monitoring dashboard on demand
 
 Workflow & coordination:
   task       Manage tasks, roles, leases, dependencies, and schedule graph

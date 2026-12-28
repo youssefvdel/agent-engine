@@ -1,5 +1,6 @@
 import { OPERATOR_SESSION, digest, makeId, utc, type Store } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
+import { queueRoleHandoffNotice } from "./role_queues.ts";
 import type {
   AcceptanceCheckRow,
   ArtifactRow,
@@ -415,6 +416,13 @@ export function researchSubmit(
         "UPDATE tasks SET stage='planning',version=version+1,updated_at=? WHERE id=?",
       )
       .run(stamp, task.id);
+    queueRoleHandoffNotice(store, {
+      taskId: task.id,
+      fromSessionId: session.id,
+      nextStage: "planning",
+      body: `Research submitted (${researchId}); ready for planning.`,
+      now: stamp,
+    });
 
     touchSession(store, session.id, stamp);
     appendEvent(
@@ -880,6 +888,13 @@ export function planSubmit(
         "UPDATE tasks SET stage='plan_review',version=version+1,updated_at=? WHERE id=?",
       )
       .run(stamp, task.id);
+    queueRoleHandoffNotice(store, {
+      taskId: task.id,
+      fromSessionId: session.id,
+      nextStage: "plan_review",
+      body: `Plan submitted (${planId}); ready for review.`,
+      now: stamp,
+    });
 
     touchSession(store, session.id, stamp);
     appendEvent(

@@ -117,6 +117,23 @@ export interface AssignmentRow {
   updated_at: string;
 }
 
+export type RoleCategory = "lead" | "explore" | "plan" | "build" | "review";
+
+export interface RoleQueueItem {
+  taskId: string;
+  taskNumber: number;
+  projectId: string;
+  title: string;
+  stage: string;
+  lane: string;
+  paused: number;
+  version: number;
+  updatedAt: string;
+  unmetCount: number;
+  assignedSessionId: string | null;
+  assignmentStatus: string | null;
+}
+
 export interface ProjectDetailResponse {
   project: {
     id: string;
@@ -139,6 +156,7 @@ export interface ProjectDetailResponse {
   tasks: TaskRow[];
   waves: ScheduleWave[];
   liveAssignments: AssignmentRow[];
+  roleQueues: Record<RoleCategory, RoleQueueItem[]>;
   messages: MessageRow[];
   events: EventRow[];
   unreadCount: number;

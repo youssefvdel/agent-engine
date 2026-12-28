@@ -1441,7 +1441,7 @@ test("git/gh-style status, universal show, log, and per-command help work cleanl
   expect(dispatch(["help"], f.home)).toContain("usage: bk <command>");
   expect(dispatch(["help", "task"], f.home)).toContain("bk task <subcommand>");
   expect(dispatch(["review", "--help"], f.home)).toContain(
-    "bk review <subcommand>",
+    "bk review <command>",
   );
   expect(dispatch(["status", "-h"], f.home)).toContain(
     "bk status [--session ID]",

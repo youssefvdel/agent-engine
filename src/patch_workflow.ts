@@ -4,6 +4,7 @@ import { allowlistedEnv, hashAllowlistedEnv } from "./checks.ts";
 import { assertDependenciesSatisfied } from "./dependencies.ts";
 import { OPERATOR_SESSION, digest, makeId, utc, type Store } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
+import { queueRoleHandoffNotice } from "./role_queues.ts";
 import {
   captureGitSnapshot,
   checkedRepository,
@@ -944,6 +945,16 @@ export function reviewApprove(
         )
         .run(stamp, task.id);
     }
+    queueRoleHandoffNotice(store, {
+      taskId: task.id,
+      fromSessionId: session.id,
+      nextStage,
+      body:
+        artifact.kind === "plan"
+          ? `Plan approved (${artifact.id}); ready for building.`
+          : `Work approved (${artifact.id}); ready for delivery.`,
+      now: stamp,
+    });
 
     touchSession(store, session.id, stamp);
     appendEvent(
@@ -1152,6 +1163,13 @@ export function reviewReject(
         "UPDATE tasks SET stage=?,version=version+1,updated_at=? WHERE id=?",
       )
       .run(nextStage, stamp, task.id);
+    queueRoleHandoffNotice(store, {
+      taskId: task.id,
+      fromSessionId: session.id,
+      nextStage,
+      body: `${artifact.kind === "plan" ? "Plan" : "Work"} rejected (${artifact.id}); revisions requested.`,
+      now: stamp,
+    });
 
     touchSession(store, session.id, stamp);
     appendEvent(

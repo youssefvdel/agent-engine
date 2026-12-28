@@ -6,7 +6,6 @@ import {
   GitBranchIcon,
   InboxIcon,
   LayersIcon,
-  PeopleIcon,
   PulseIcon,
   RefreshIcon,
   RepoIcon,
@@ -32,7 +31,7 @@ import type {
   SessionRow,
 } from "./types.ts";
 
-type RepoTab = "tasks" | "waves" | "inbox" | "agents" | "activity";
+type RepoTab = "tasks" | "waves" | "inbox" | "activity";
 type OpenFilter = "open" | "closed" | "all";
 type LaneFilter = "all" | "patch" | "feature";
 
@@ -86,12 +85,7 @@ function parseLocation(): Route {
     }
     return { repoSlug, taskRef: null, tab: "tasks" };
   }
-  if (
-    section === "waves" ||
-    section === "inbox" ||
-    section === "agents" ||
-    section === "activity"
-  ) {
+  if (section === "waves" || section === "inbox" || section === "activity") {
     return { repoSlug, taskRef: null, tab: section };
   }
   return { repoSlug, taskRef: null, tab: "tasks" };
@@ -275,10 +269,6 @@ export function App() {
     () => projects.reduce((sum, p) => sum + p.counts.active, 0),
     [projects],
   );
-  const activeSessionCount = useMemo(
-    () => sessions.filter((s) => s.status === "active").length,
-    [sessions],
-  );
 
   const repoSlug = selectedOverview?.slug ?? route.repoSlug;
 
@@ -385,12 +375,6 @@ export function App() {
                     count: projectDetail?.unreadCount ?? 0,
                   },
                   {
-                    key: "agents",
-                    label: "Agents",
-                    icon: <PeopleIcon className="h-4 w-4" />,
-                    count: activeSessionCount,
-                  },
-                  {
                     key: "activity",
                     label: "Activity",
                     icon: <PulseIcon className="h-4 w-4" />,
@@ -474,12 +458,6 @@ export function App() {
                     {overview?.unreadTotal ?? 0}
                   </strong>{" "}
                   unread
-                </span>
-                <span>
-                  <strong className="text-sm font-semibold tabular-nums text-[#e6edf3]">
-                    {activeSessionCount}
-                  </strong>{" "}
-                  sessions
                 </span>
               </div>
             </div>
@@ -617,24 +595,6 @@ export function App() {
                                 {p.unreadCount}
                               </strong>{" "}
                               unread
-                            </a>
-                            <a
-                              href={`/${encodeURIComponent(p.slug)}/agents`}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                navigate({
-                                  repoSlug: p.slug,
-                                  taskRef: null,
-                                  tab: "agents",
-                                });
-                              }}
-                              className="inline-flex items-center gap-1.5 hover:text-[#e6edf3]"
-                            >
-                              <PeopleIcon className="h-3.5 w-3.5 text-[#848d97]" />
-                              <strong className="tabular-nums text-[#e6edf3]">
-                                {p.assignedSessions}
-                              </strong>{" "}
-                              assigned
                             </a>
                           </div>
                         </li>
@@ -957,15 +917,15 @@ export function App() {
             })}
           </div>
         ) : route.tab === "inbox" ? (
-          <div className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h1 className="text-xl font-semibold text-[#e6edf3]">
-                  Repository inboxes
+                  Role queues & inboxes
                 </h1>
                 <p className="mt-0.5 text-sm text-[#848d97]">
-                  Messages exchanged between sessions for{" "}
-                  {selectedOverview?.name ?? repoSlug}.
+                  Tasks automatically routed to each role lane, plus handoff
+                  messages in {selectedOverview?.name ?? repoSlug}.
                 </p>
               </div>
               <span className="tabular-nums text-xs text-[#848d97]">
@@ -973,9 +933,89 @@ export function App() {
               </span>
             </div>
 
-            <div className="overflow-hidden rounded-md border border-[#30363d]">
+            {projectDetail && (
+              <section className="overflow-hidden rounded-md border border-[#30363d]">
+                <div className="border-b border-[#30363d] bg-[#161b22] px-4 py-2.5 text-sm font-semibold text-[#e6edf3]">
+                  Live role queues
+                </div>
+                <div className="divide-y divide-[#21262d]">
+                  {(["lead", "explore", "plan", "build", "review"] as const).map(
+                    (roleKey) => {
+                      const items = projectDetail.roleQueues[roleKey];
+                      return (
+                        <div key={roleKey} className="px-4 py-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono-data text-xs font-semibold text-[#e6edf3]">
+                                bk {roleKey} inbox
+                              </span>
+                              <span className="rounded-full bg-[#21262d] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#c9d1d9]">
+                                {items.length}
+                              </span>
+                            </div>
+                            {items.length === 0 && (
+                              <span className="text-xs text-[#6e7681]">
+                                Empty queue
+                              </span>
+                            )}
+                          </div>
+                          {items.length > 0 && (
+                            <ul className="mt-2 space-y-1.5">
+                              {items.map((item) => (
+                                <li
+                                  key={item.taskId}
+                                  className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <TaskStatusIcon stage={item.stage} />
+                                    <a
+                                      href={`/${encodeURIComponent(repoSlug)}/tasks/${item.taskNumber}`}
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        navigate({
+                                          repoSlug,
+                                          taskRef: String(item.taskNumber),
+                                          tab: "tasks",
+                                        });
+                                      }}
+                                      className="font-semibold text-[#e6edf3] hover:text-[#58a6ff]"
+                                    >
+                                      {item.title}
+                                    </a>
+                                    <span className="font-mono-data text-[#6e7681]">
+                                      #{item.taskNumber}
+                                    </span>
+                                    <span
+                                      className={`rounded-full border px-2 py-0.5 text-[11px] ${labelStyle(item.stage)}`}
+                                    >
+                                      {humanStage(item.stage)}
+                                    </span>
+                                  </div>
+                                  <span className="text-[#848d97]">
+                                    {item.unmetCount > 0
+                                      ? `blocked (${item.unmetCount})`
+                                      : item.assignedSessionId
+                                        ? `${sessionDisplayName(item.assignedSessionId, sessions, agents)} (${item.assignmentStatus})`
+                                        : "ready to claim"}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    },
+                  )}
+                </div>
+              </section>
+            )}
+
+            <section className="overflow-hidden rounded-md border border-[#30363d]">
+              <div className="border-b border-[#30363d] bg-[#161b22] px-4 py-2.5 text-sm font-semibold text-[#e6edf3]">
+                Messages ({projectDetail?.messages.length ?? 0})
+              </div>
               {!projectDetail || projectDetail.messages.length === 0 ? (
-                <div className="px-6 py-12 text-center text-sm text-[#848d97]">
+                <div className="px-6 py-10 text-center text-sm text-[#848d97]">
                   No messages yet in this repository.
                 </div>
               ) : (
@@ -1058,102 +1098,6 @@ export function App() {
                   })}
                 </ul>
               )}
-            </div>
-          </div>
-        ) : route.tab === "agents" ? (
-          <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:px-6">
-            <section className="overflow-hidden rounded-md border border-[#30363d]">
-              <div className="border-b border-[#30363d] bg-[#161b22] px-4 py-2.5 text-sm font-semibold text-[#e6edf3]">
-                Registered agents ({agents.length})
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[#21262d] text-xs font-medium text-[#848d97]">
-                      <th className="px-4 py-2.5">Name</th>
-                      <th className="px-4 py-2.5">Provider</th>
-                      <th className="px-4 py-2.5">Model</th>
-                      <th className="px-4 py-2.5">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#21262d]">
-                    {agents.map((a) => (
-                      <tr key={a.id} className="hover:bg-[#161b22]/60">
-                        <td className="px-4 py-2.5 font-medium text-[#e6edf3]">
-                          {a.display_name}
-                        </td>
-                        <td className="px-4 py-2.5 text-[#c9d1d9]">
-                          {a.provider}
-                        </td>
-                        <td className="font-mono-data px-4 py-2.5 text-xs text-[#848d97]">
-                          {a.model ?? "—"}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <span
-                            className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                              a.enabled
-                                ? "border-[#2ea043]/50 bg-[#2ea043]/15 text-[#56d364]"
-                                : "border-[#30363d] bg-[#21262d] text-[#848d97]"
-                            }`}
-                          >
-                            {a.enabled ? "enabled" : "disabled"}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <section className="overflow-hidden rounded-md border border-[#30363d]">
-              <div className="border-b border-[#30363d] bg-[#161b22] px-4 py-2.5 text-sm font-semibold text-[#e6edf3]">
-                Active sessions ({sessions.length})
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[#21262d] text-xs font-medium text-[#848d97]">
-                      <th className="px-4 py-2.5">Agent</th>
-                      <th className="px-4 py-2.5">Adapter</th>
-                      <th className="px-4 py-2.5">Status</th>
-                      <th className="px-4 py-2.5">Started</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#21262d]">
-                    {sessions.map((s) => {
-                      const agent = agents.find((a) => a.id === s.agent_id);
-                      return (
-                        <tr key={s.id} className="hover:bg-[#161b22]/60">
-                          <td className="px-4 py-2.5 font-medium text-[#e6edf3]">
-                            {agent?.display_name ?? shortId(s.agent_id)}
-                          </td>
-                          <td className="px-4 py-2.5 text-[#848d97]">
-                            {s.adapter}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <span
-                              className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                                s.status === "active"
-                                  ? "border-[#2ea043]/50 bg-[#2ea043]/15 text-[#56d364]"
-                                  : "border-[#30363d] bg-[#21262d] text-[#848d97]"
-                              }`}
-                            >
-                              {s.status}
-                            </span>
-                          </td>
-                          <td
-                            className="tabular-nums px-4 py-2.5 text-xs text-[#848d97]"
-                            title={exactTime(s.created_at)}
-                          >
-                            {relativeTime(s.created_at)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
             </section>
           </div>
         ) : (

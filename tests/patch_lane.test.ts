@@ -1132,7 +1132,7 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
     ],
     f.home,
   );
-  expect(approveOut.split("\n")).toHaveLength(1);
+  expect(approveOut.split("\n")[0]).toContain("OK review=");
   expect(approveOut).toContain("stage=verified");
 
   const deliverVer = f.engine.task(s.task.id).version;

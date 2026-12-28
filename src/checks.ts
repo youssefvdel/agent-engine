@@ -10,6 +10,7 @@ import {
   type Store,
 } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
+import { queueRoleHandoffNotice } from "./role_queues.ts";
 import {
   assertContainedCwd,
   createDetachedWorktree,
@@ -500,6 +501,13 @@ export async function runSingleCheck(
             "UPDATE tasks SET stage='work_review',version=version+1,updated_at=? WHERE id=?",
           )
           .run(stamp, task.id);
+        queueRoleHandoffNotice(store, {
+          taskId: task.id,
+          fromSessionId: session.id,
+          nextStage: "work_review",
+          body: `All mandatory checks passed; ready for work review.`,
+          now: stamp,
+        });
         store.db
           .query(
             "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
@@ -805,6 +813,13 @@ export async function runSingleCheck(
           "UPDATE tasks SET stage='building',version=version+1,updated_at=? WHERE id=?",
         )
         .run(now, currentTask.id);
+      queueRoleHandoffNotice(store, {
+        taskId: currentTask.id,
+        fromSessionId: sessionId,
+        nextStage: "building",
+        body: `Mandatory check ${check.check_key} ${status}; fix and resubmit.`,
+        now,
+      });
       store.db
         .query(
           "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
@@ -845,6 +860,13 @@ export async function runSingleCheck(
           "UPDATE tasks SET stage='work_review',version=version+1,updated_at=? WHERE id=?",
         )
         .run(now, currentTask.id);
+      queueRoleHandoffNotice(store, {
+        taskId: currentTask.id,
+        fromSessionId: sessionId,
+        nextStage: "work_review",
+        body: `All mandatory checks passed; ready for work review.`,
+        now,
+      });
       store.db
         .query(
           "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",

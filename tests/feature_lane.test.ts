@@ -757,7 +757,7 @@ test("plan review reject -> planning -> resolve -> new plan -> approve repair cy
     ],
     f.home,
   );
-  expect(resolvedOut).toBe(
+  expect(resolvedOut.split("\n")[0]).toBe(
     `OK resolved=${findingRow.id} artifact=${pl2.plan.id} resolution=fixed`,
   );
 

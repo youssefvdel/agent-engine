@@ -19,6 +19,7 @@ import type {
   TaskRow,
 } from "./model.ts";
 import { readObjectExcerpt } from "./objects.ts";
+import { allRoleQueues } from "./role_queues.ts";
 import { identifier, nonnegativeInteger } from "./validation.ts";
 
 const MIME: Record<string, string> = {
@@ -357,6 +358,13 @@ function getProjectDetail(store: Store, projectRef: string) {
     }
   }
 
+  const rawQueues = allRoleQueues(store, id);
+  const enrichQueue = (items: typeof rawQueues.lead) =>
+    items.map((item) => ({
+      ...item,
+      taskNumber: taskNumbers.get(item.taskId) ?? 0,
+    }));
+
   return {
     project: {
       ...project,
@@ -369,6 +377,13 @@ function getProjectDetail(store: Store, projectRef: string) {
     })),
     waves,
     liveAssignments,
+    roleQueues: {
+      lead: enrichQueue(rawQueues.lead),
+      explore: enrichQueue(rawQueues.explore),
+      plan: enrichQueue(rawQueues.plan),
+      build: enrichQueue(rawQueues.build),
+      review: enrichQueue(rawQueues.review),
+    },
     messages,
     events,
     unreadCount,
