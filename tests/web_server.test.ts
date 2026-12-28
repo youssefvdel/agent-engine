@@ -190,17 +190,19 @@ test("handleWebRequest serves overview, project, task, evidence, and static asse
   expect(await traversalRes.text()).toContain("BitDesk");
 });
 
-test("startWebServer binds 127.0.0.1, serves HTTP, and stops cleanly", async () => {
+test("startWebServer binds custom host/port, serves HTTP, and stops cleanly", async () => {
   const f = createFixture();
   f.engine.registerProject({ name: "live-repo", path: f.repo });
   f.store.close();
 
   const server = startWebServer({
     home: f.home,
+    host: "127.0.0.1",
     port: 0,
     webDir: f.webDir,
   });
   try {
+    expect(server.host).toBe("127.0.0.1");
     expect(server.url).toStartWith("http://127.0.0.1:");
     const res = await fetch(`${server.url}/api/overview`);
     expect(res.status).toBe(200);
@@ -217,8 +219,13 @@ test("startWebServer binds 127.0.0.1, serves HTTP, and stops cleanly", async () 
   }
 });
 
-test("cli help covers web and sync dispatch rejects web", () => {
+test("cli help covers web --host/--port and sync dispatch rejects web", () => {
   const f = createFixture();
-  expect(dispatch(["web", "--help"], f.home)).toContain("bk web [--port N]");
+  expect(dispatch(["web", "--help"], f.home)).toContain(
+    "bk web [--host HOST] [--port N]",
+  );
   expect(() => dispatch(["web"], f.home)).toThrow("Use dispatchAsync for web");
+  expect(() =>
+    startWebServer({ home: f.home, host: "bad host", port: 0 }),
+  ).toThrow("Invalid --host value");
 });

@@ -47,6 +47,7 @@ const ALLOWED = new Set([
   "resolution",
   "out",
   "path",
+  "host",
   "port",
   "on",
 ]);

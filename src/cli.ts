@@ -722,13 +722,15 @@ export async function dispatchAsync(
     }
   }
   if (group === "web" && !action && !p.bools.has("help")) {
-    verifyFlags(p, ["port"], 1);
+    verifyFlags(p, ["host", "port"], 1);
     const home = envHome ?? p.flags.get("home");
+    const host = p.flags.has("host") ? getFlag(p.flags, "host") : "127.0.0.1";
     const port = p.flags.has("port")
       ? nonnegativeInteger(getFlag(p.flags, "port"), "port", 65535)
       : 4310;
     const server = startWebServer({
       ...(home === undefined ? {} : { home }),
+      host,
       port,
     });
     console.log(`OK web url=${server.url} (Ctrl+C or close terminal to stop)`);

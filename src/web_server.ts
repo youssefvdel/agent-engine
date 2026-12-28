@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { contractSummary } from "./contracts.ts";
@@ -55,10 +55,21 @@ function errorJson(error: unknown): Response {
 }
 
 export function defaultWebDir(): string {
+  const candidates: string[] = [];
   const dir = dirname(fileURLToPath(import.meta.url));
-  const candidate = resolve(dir, "../dist/web");
-  if (existsSync(candidate)) return candidate;
-  return resolve(process.cwd(), "dist/web");
+  candidates.push(resolve(dir, "../dist/web"));
+  try {
+    const execDir = dirname(realpathSync(process.execPath));
+    candidates.push(join(execDir, "web"));
+    candidates.push(resolve(execDir, "../dist/web"));
+  } catch {
+    // ignore execPath resolution fallback
+  }
+  candidates.push(resolve(process.cwd(), "dist/web"));
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return candidates[0]!;
 }
 
 function getOverview(store: Store) {
@@ -287,8 +298,17 @@ export function handleWebRequest(
 }
 
 export function startWebServer(
-  options: { home?: string; port?: number; webDir?: string } = {},
-): { url: string; port: number; stop: () => void } {
+  options: {
+    home?: string;
+    host?: string;
+    port?: number;
+    webDir?: string;
+  } = {},
+): { url: string; host: string; port: number; stop: () => void } {
+  const host = (options.host ?? "127.0.0.1").trim();
+  if (!host || /\s/.test(host)) {
+    throw new BitDeskError("INVALID_INPUT", "Invalid --host value", 2);
+  }
   const port =
     options.port === undefined
       ? 4310
@@ -298,13 +318,15 @@ export function startWebServer(
   );
   const webDir = options.webDir ?? defaultWebDir();
   const server = Bun.serve({
-    hostname: "127.0.0.1",
+    hostname: host,
     port,
     fetch: (req) => handleWebRequest(store, webDir, req),
   });
   const actualPort = server.port ?? port;
+  const formattedHost = host.includes(":") ? `[${host}]` : host;
   return {
-    url: `http://127.0.0.1:${actualPort}`,
+    url: `http://${formattedHost}:${actualPort}`,
+    host,
     port: actualPort,
     stop: () => {
       void server.stop(true);

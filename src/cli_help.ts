@@ -97,8 +97,8 @@ const TOPICS: Record<string, string> = {
 
   backup: `bk backup [--out DIR] | bk restore DIR [--force] | bk doctor | bk migrate | bk init [--home PATH]`,
 
-  web: `bk web [--port N] [--home PATH]
-  Launch the local read-only web dashboard on 127.0.0.1 (default port 4310).
+  web: `bk web [--host HOST] [--port N] [--home PATH]
+  Launch the local read-only web dashboard (default 127.0.0.1:4310) showing all tracked repos.
   Stop the server at any time by pressing Ctrl+C or closing the terminal session.`,
 
   workflow: `Patch lane: start -> (build) -> work submit -> check run --all -> review approve -> task deliver
