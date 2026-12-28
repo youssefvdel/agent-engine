@@ -467,3 +467,53 @@ export function inspectContextSafely(event: unknown): ContextAudit | null {
     prefixHasDynamicTimestamp,
   };
 }
+
+/**
+ * Append a compact 1-line unread inbox notice strictly to the tail of the
+ * last user message. Never modifies system prompts, prior turns, or tool-role
+ * messages, preserving KV prompt-prefix cache stability and OpenCode 2 safety.
+ */
+export function appendUnreadInboxTailNotice(
+  event: unknown,
+  noticeLine: string,
+): boolean {
+  const clean = noticeLine.trim();
+  if (!clean || !isRecord(event) || !Array.isArray(event.messages)) {
+    return false;
+  }
+  const messages: unknown[] = event.messages;
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (!isRecord(m)) continue;
+    if (isToolRoleMessage(m)) continue;
+    if (messageRole(m) === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx < 0) return false;
+  const target = messages[lastUserIdx] as HostMessage;
+  if (Array.isArray(target.content)) {
+    const existing = target.content
+      .map((p) => (isRecord(p) && typeof p.text === "string" ? p.text : ""))
+      .join("\n");
+    if (existing.includes(clean)) return false;
+    target.content.push({ type: "text", text: clean });
+    return true;
+  }
+  if (Array.isArray(target.parts)) {
+    const existing = target.parts
+      .map((p) => (isRecord(p) && typeof p.text === "string" ? p.text : ""))
+      .join("\n");
+    if (existing.includes(clean)) return false;
+    target.parts.push({ type: "text", text: clean });
+    return true;
+  }
+  if (typeof target.text === "string") {
+    if (target.text.includes(clean)) return false;
+    target.text = target.text ? `${target.text}\n\n${clean}` : clean;
+    return true;
+  }
+  return false;
+}

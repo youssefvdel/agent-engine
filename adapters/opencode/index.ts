@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  appendUnreadInboxTailNotice,
   inspectContextSafely,
   isRecord,
   shapeToolEvent,
@@ -74,6 +75,9 @@ export interface BitDeskPluginOptions {
   runner?: CliRunner;
   shapeOptions?: ShapeOptions;
   timeoutMs?: number;
+  getUnreadInboxSummary?: (
+    sessionId: string,
+  ) => Promise<string | null> | string | null;
 }
 
 const ADAPTER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -786,11 +790,21 @@ export async function setupBitDeskPlugin(
 
   if (typeof ctx?.session?.hook === "function") {
     track(
-      await ctx.session.hook("context", (event: unknown) => {
+      await ctx.session.hook("context", async (event: unknown) => {
         try {
           // Pure read-only guard: never mutates tool role messages and never
           // injects dynamic Date.now() timestamps into cached prefix prompts.
           inspectContextSafely(event);
+          const sessionId =
+            options.defaultSession ??
+            process.env.BITDESK_SESSION?.trim() ??
+            undefined;
+          if (sessionId && options.getUnreadInboxSummary) {
+            const summary = await options.getUnreadInboxSummary(sessionId);
+            if (summary) {
+              appendUnreadInboxTailNotice(event, summary);
+            }
+          }
         } catch {
           /* guard never breaks session context */
         }

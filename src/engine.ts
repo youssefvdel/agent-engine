@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import {
   recoverStaleCheckRuns,
   runAllChecks,
@@ -2126,5 +2127,175 @@ export class Engine {
         "SELECT * FROM delivery_records WHERE task_id=? ORDER BY created_at DESC LIMIT 1",
       )
       .get(identifier(taskId, "task"));
+  }
+
+  ensureProject(input: { path: string; name?: string }): ProjectRow {
+    const repo = checkedRepository(input.path);
+    const machine = this.store.machineId();
+    const prior =
+      this.store.db
+        .query<{ project_id: string }, [string, string]>(
+          "SELECT project_id FROM repository_bindings WHERE machine_id=? AND absolute_path=?",
+        )
+        .get(machine, repo.path) ??
+      this.store.db
+        .query<{ project_id: string }, [string, string]>(
+          "SELECT project_id FROM repository_bindings WHERE machine_id=? AND git_dir=?",
+        )
+        .get(machine, repo.gitDir);
+    if (prior) return this.project(prior.project_id);
+    const fallbackName = basename(repo.path) || "repo";
+    return this.registerProject({
+      path: repo.path,
+      name: input.name ?? fallbackName,
+    }).project;
+  }
+
+  ensureSession(input: {
+    agent: string;
+    adapter?: string;
+    externalRef?: string;
+  }): SessionRow {
+    this.agent(input.agent);
+    const adapter = input.adapter ?? "cli";
+    if (!["cli", "opencode", "mcp", "external"].includes(adapter)) {
+      throw new BitDeskError("INVALID_INPUT", "Invalid session adapter", 2);
+    }
+    if (input.externalRef !== undefined) {
+      const ext = nonempty(input.externalRef, "external reference", 200);
+      const existing = this.store.db
+        .query<SessionRow, [string, string, string]>(
+          "SELECT * FROM sessions WHERE agent_id=? AND adapter=? AND external_ref=?",
+        )
+        .get(input.agent, adapter, ext);
+      if (existing) {
+        ensure(
+          existing.status === "active",
+          "ROLE_DENIED",
+          `Session ${existing.id} is closed`,
+          6,
+        );
+        return existing;
+      }
+      return this.startSession({
+        agent: input.agent,
+        adapter,
+        externalRef: ext,
+      });
+    }
+    const active = this.store.db
+      .query<SessionRow, [string, string]>(
+        "SELECT * FROM sessions WHERE agent_id=? AND adapter=? AND status='active' ORDER BY last_seen_at DESC, created_at DESC LIMIT 1",
+      )
+      .get(input.agent, adapter);
+    if (active) return active;
+    return this.startSession({ agent: input.agent, adapter });
+  }
+
+  activeAssignmentsForSession(sessionId: string): AssignmentRow[] {
+    this.session(sessionId);
+    const now = utc();
+    return this.store.db
+      .query<AssignmentRow, [string, string]>(
+        `SELECT a.* FROM assignments a
+         JOIN tasks t ON t.id=a.task_id
+         WHERE a.session_id=? AND a.status='active' AND a.lease_expires_at>?
+           AND t.stage NOT IN ('canceled','delivered')
+         ORDER BY a.updated_at DESC`,
+      )
+      .all(sessionId, now);
+  }
+
+  startWorkflow(input: {
+    path: string;
+    projectName?: string;
+    title: string;
+    goal: string;
+    lane?: string;
+    argv: string[];
+    cwd?: string;
+    timeoutSec?: number;
+    waiveResearchReason?: string;
+    assignToSession?: string;
+    assignRole?: string;
+  }): {
+    project: ProjectRow;
+    task: TaskRow;
+    contract: ContractRow;
+    assignment: AssignmentRow | null;
+  } {
+    const project = this.ensureProject({
+      path: input.path,
+      ...(input.projectName === undefined ? {} : { name: input.projectName }),
+    });
+    const created = this.createTask({
+      project: project.id,
+      title: input.title,
+      goal: input.goal,
+      lane: input.lane ?? "patch",
+    });
+    this.startContractDraft({
+      task: created.id,
+      session: OPERATOR_SESSION,
+      ...(input.waiveResearchReason === undefined
+        ? {}
+        : { waiveResearchReason: input.waiveResearchReason }),
+    });
+    this.addContractRequirement({
+      task: created.id,
+      session: OPERATOR_SESSION,
+      key: "REQ-1",
+      title: input.title,
+      detail: input.goal,
+      expectedDraftVersion: 0,
+    });
+    this.addContractCheck({
+      task: created.id,
+      session: OPERATOR_SESSION,
+      key: "ACC-1",
+      title: "Acceptance check",
+      argv: input.argv,
+      reqKeys: ["REQ-1"],
+      ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+      ...(input.timeoutSec === undefined
+        ? {}
+        : { timeoutSec: input.timeoutSec }),
+      expectedDraftVersion: 1,
+    });
+    const sealed = this.sealContract({
+      task: created.id,
+      session: OPERATOR_SESSION,
+      expectedDraftVersion: 2,
+      expectedVersion: created.version,
+    });
+    let assignment: AssignmentRow | null = null;
+    let finalTask = sealed.task;
+    if (input.assignToSession !== undefined) {
+      const targetRole =
+        input.assignRole ??
+        (finalTask.lane === "patch"
+          ? "builder"
+          : finalTask.stage === "researching"
+            ? "explorer"
+            : "planner");
+      this.assign({
+        task: finalTask.id,
+        session: input.assignToSession,
+        role: targetRole,
+        expectedVersion: finalTask.version,
+      });
+      assignment = this.claim({
+        task: finalTask.id,
+        session: input.assignToSession,
+        role: targetRole,
+      });
+      finalTask = this.task(finalTask.id);
+    }
+    return {
+      project,
+      task: finalTask,
+      contract: sealed.contract,
+      assignment,
+    };
   }
 }

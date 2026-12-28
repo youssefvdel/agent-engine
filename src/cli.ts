@@ -16,9 +16,11 @@ function sanitizeMultiline(value: string): string {
     .trimEnd();
 }
 
-const HELP = `bk v0.1 — compact CLI-first agent collaboration
+const HELP = `bk (bitdesk) v0.1 — compact CLI-first agent collaboration
   bk init [--home PATH]
   bk migrate [--home PATH]
+  bk start [--path DIR] --title TEXT --goal TEXT [--lane patch|feature] [--to SESSION] [--role ROLE] -- ARGV...
+  bk next [TASK] --session ID [--role ROLE]
   bk backup [--out DIR] | restore DIR [--force]
   bk doctor | version
   bk project add PATH --name NAME
@@ -26,6 +28,7 @@ const HELP = `bk v0.1 — compact CLI-first agent collaboration
   bk agent register --name NAME --provider PROVIDER [--model MODEL]
   bk agent list [--limit N] [--cursor C] | agent enable ID | agent disable ID
   bk session start --agent ID [--adapter cli] [--external-ref REF]
+  bk session ensure --agent ID [--adapter cli] [--external-ref REF]
   bk session status --session ID | session close --session ID [--reason TEXT]
   bk task new --project ID --title TEXT --goal TEXT [--lane patch|feature]
   bk task list --project ID [--limit N] [--cursor C] | task show ID
@@ -110,6 +113,7 @@ const ALLOWED = new Set([
   "artifact",
   "resolution",
   "out",
+  "path",
 ]);
 
 const BOOLEAN_FLAGS = new Set(["optional", "all", "revise", "force"]);
@@ -269,6 +273,66 @@ export function dispatch(args: string[], envHome?: string): string {
     );
     return `OK restored=${res.home} schema=${res.schema} objects=${res.objectCount}`;
   }
+  if (group === "start" && !action) {
+    verifyFlags(
+      p,
+      [
+        "path",
+        "name",
+        "title",
+        "goal",
+        "lane",
+        "waive-research",
+        "cwd",
+        "timeout",
+        "to",
+        "role",
+      ],
+      1,
+      true,
+    );
+    const store = new Store({
+      ...(home === undefined ? {} : { home }),
+      initialize: true,
+    });
+    const engine = new Engine(store);
+    try {
+      const repoPath = p.flags.get("path") ?? ".";
+      const projectName = p.flags.get("name");
+      const taskLane = p.flags.get("lane");
+      const waive = p.flags.get("waive-research");
+      const cwd = p.flags.get("cwd");
+      const assignTo = p.flags.get("to");
+      const assignRole = p.flags.get("role");
+      const r = engine.startWorkflow({
+        path: repoPath,
+        ...(projectName === undefined ? {} : { projectName }),
+        title: get(p.flags, "title"),
+        goal: get(p.flags, "goal"),
+        ...(taskLane === undefined ? {} : { lane: taskLane }),
+        argv: p.passthrough,
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(p.flags.has("timeout")
+          ? {
+              timeoutSec: nonnegativeInteger(
+                get(p.flags, "timeout"),
+                "timeout",
+                600,
+              ),
+            }
+          : {}),
+        ...(waive === undefined ? {} : { waiveResearchReason: waive }),
+        ...(assignTo === undefined ? {} : { assignToSession: assignTo }),
+        ...(assignRole === undefined ? {} : { assignRole }),
+      });
+      const assignedPart = r.assignment
+        ? ` assigned=${r.assignment.session_id}:${r.assignment.role}`
+        : "";
+      return `OK task=${r.task.id} project=${r.project.id} contract=${r.contract.id} stage=${r.task.stage} version=${r.task.version}${assignedPart}`;
+    } finally {
+      store.close();
+    }
+  }
 
   const store = new Store(home === undefined ? {} : { home });
   const engine = new Engine(store);
@@ -390,6 +454,17 @@ export function dispatch(args: string[], envHome?: string): string {
         });
         return `OK session=${r.id} agent=${r.agent_id}`;
       }
+      if (action === "ensure") {
+        verifyFlags(p, ["agent", "adapter", "external-ref"], 2);
+        const adapter = p.flags.get("adapter");
+        const externalRef = p.flags.get("external-ref");
+        const r = engine.ensureSession({
+          agent: get(p.flags, "agent"),
+          ...(adapter === undefined ? {} : { adapter }),
+          ...(externalRef === undefined ? {} : { externalRef }),
+        });
+        return `OK session=${r.id} agent=${r.agent_id}`;
+      }
       if (action === "status") {
         verifyFlags(p, ["session"], 2);
         const r = engine.session(sid(p.flags));
@@ -403,6 +478,47 @@ export function dispatch(args: string[], envHome?: string): string {
         );
         return `OK session=${r.id} state=${r.status}`;
       }
+    }
+
+    if (group === "next") {
+      verifyFlags(p, ["task", "session", "role"], [1, 2]);
+      const caller = sid(p.flags);
+      const explicitTask = p.words[1] ?? p.flags.get("task");
+      let targetTask = explicitTask;
+      if (targetTask === undefined) {
+        const active = engine.activeAssignmentsForSession(caller);
+        if (active.length === 0) return "EMPTY assignments";
+        if (active.length > 1) {
+          const list = active
+            .slice(0, 3)
+            .map((a) => `${a.task_id}:${a.role}`)
+            .join(" ");
+          return `MULTIPLE active=${active.length} ${list}\nDO pass task ID: bk next <TASK_ID> --session ${caller}`;
+        }
+        targetTask = active[0]!.task_id;
+      }
+      const r = engine.nextForCaller(targetTask, caller, p.flags.get("role"));
+      const head = `TASK ${r.task.id} stage=${r.task.stage} lane=${r.task.lane} role=${r.role} version=${r.task.version}`;
+      if (r.task.stage === "delivered" || r.task.stage === "canceled") {
+        return `${head}\nDONE task is ${r.task.stage}`;
+      }
+      if (
+        r.task.stage === "building" &&
+        (r.role === "builder" || r.role === "operator")
+      ) {
+        return `${head}\nREAD contract=${r.task.current_contract_id ?? "-"} plan=${r.task.current_plan_id ?? "-"}\nDO implement contract and commit clean Git changes\nNEXT bk work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+      }
+      if (r.task.stage === "verifying") {
+        return `${head}\nDO run approved checks on current work snapshot\nNEXT bk check run ${r.task.id} --all --session ${r.sessionId}`;
+      }
+      if (
+        r.task.stage === "work_review" &&
+        (r.role === "judge" || r.role === "operator")
+      ) {
+        const wid = r.task.current_work_id ?? "-";
+        return `${head}\nREAD work=${wid} contract=${r.task.current_contract_id ?? "-"}\nNEXT bk review approve ${wid} --note "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+      }
+      return `${head}\nNEXT bk task next ${r.task.id} --session ${r.sessionId}`;
     }
 
     if (group === "task") {

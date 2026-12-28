@@ -191,3 +191,16 @@ DOC_RESTORED="$("$EXE" doctor --home "$RESTORE_HOME")"
 [[ "$DOC_RESTORED" == "$DOC_ORIG" ]]
 [[ "$("$EXE" task show "$TASK_FEAT" --home "$RESTORE_HOME")" == *"stage=delivered"* ]]
 echo "PASS backup, restore --force, and doctor verification"
+
+# Both 'bk' and 'bitdesk' binary names work + 'bk start' + 'bk next' auto-discovery.
+BITDESK_EXE="$ROOT/dist/bitdesk"
+[[ -x "$BITDESK_EXE" ]] || { echo "missing bitdesk symlink: $BITDESK_EXE" >&2; exit 1; }
+[[ "$("$BITDESK_EXE" version)" == "bk v0.1.0"* ]]
+AUTO_HOME="$TEMP/auto-home"
+[[ "$("$BITDESK_EXE" init --home "$AUTO_HOME")" == OK* ]]
+AG_AUTO="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" agent register --name AutoB --provider cli)" agent)"
+S_AUTO="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" session ensure --agent "$AG_AUTO")" session)"
+START_OK="$("$BITDESK_EXE" start --home "$AUTO_HOME" --path "$TEMP/repo" --title "Auto" --goal "One-shot" --to "$S_AUTO" -- true)"
+[[ "$START_OK" == *"stage=building version=3 assigned=$S_AUTO:builder"* ]]
+[[ "$("$BITDESK_EXE" --home "$AUTO_HOME" next --session "$S_AUTO")" == *"NEXT bk work submit"* ]]
+echo "PASS bitdesk alias, bk start, session ensure, and bk next auto-discovery"

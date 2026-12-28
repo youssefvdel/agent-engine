@@ -1193,3 +1193,112 @@ test("migration 2 triggers enforce immutability, cross-task isolation, and assig
       .run(a.id),
   ).toThrow();
 });
+
+test("bk start, session ensure, and top-level bk next automate setup and discovery", () => {
+  const root = mkdtempSync(join(tmpdir(), "bitdesk-auto-"));
+  try {
+    const home = join(root, "state");
+    const repo = join(root, "repo");
+    mkdirSync(repo);
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "config", "user.name", "Auto Test"]);
+    execFileSync("git", [
+      "-C",
+      repo,
+      "config",
+      "user.email",
+      "auto@example.invalid",
+    ]);
+    writeFileSync(join(repo, "README.md"), "auto\n");
+    execFileSync("git", ["-C", repo, "add", "."]);
+    execFileSync("git", ["-C", repo, "commit", "-qm", "init"]);
+
+    // One-command start initializes DB, registers repo, creates + seals patch contract.
+    const started = dispatch(
+      [
+        "start",
+        "--path",
+        repo,
+        "--title",
+        "Auto patch",
+        "--goal",
+        "Fix bug cleanly",
+        "--",
+        "bun",
+        "test",
+      ],
+      home,
+    );
+    expect(started).toStartWith("OK task=T-");
+    expect(started).toContain("stage=building version=1");
+    const taskId = started.match(/task=([^ ]+)/)![1]!;
+
+    // Re-running start on same repo reuses existing project without ALREADY_EXISTS.
+    const second = dispatch(
+      [
+        "start",
+        "--path",
+        repo,
+        "--title",
+        "Second patch",
+        "--goal",
+        "Another fix",
+        "--",
+        "bun",
+        "test",
+      ],
+      home,
+    );
+    expect(second).toStartWith("OK task=T-");
+    const project1 = started.match(/project=([^ ]+)/)![1]!;
+    const project2 = second.match(/project=([^ ]+)/)![1]!;
+    expect(project2).toBe(project1);
+
+    // session ensure reuses active session instead of creating duplicates.
+    const ag = dispatch(
+      ["agent", "register", "--name", "Worker", "--provider", "opencode"],
+      home,
+    );
+    const agentId = ag.match(/agent=([^ ]+)/)![1]!;
+    const s1 = dispatch(
+      ["session", "ensure", "--agent", agentId, "--external-ref", "tab-1"],
+      home,
+    );
+    const s2 = dispatch(
+      ["session", "ensure", "--agent", agentId, "--external-ref", "tab-1"],
+      home,
+    );
+    expect(s1).toBe(s2);
+    const sessionId = s1.match(/session=([^ ]+)/)![1]!;
+
+    // 0 active tasks -> EMPTY assignments
+    expect(dispatch(["next", "--session", sessionId], home)).toBe(
+      "EMPTY assignments",
+    );
+
+    // Assign & claim 1 task -> bk next auto-discovers it without task ID.
+    dispatch(
+      [
+        "task",
+        "assign",
+        taskId,
+        "--to",
+        sessionId,
+        "--role",
+        "builder",
+        "--if-version",
+        "1",
+      ],
+      home,
+    );
+    dispatch(
+      ["task", "claim", taskId, "--role", "builder", "--session", sessionId],
+      home,
+    );
+    const nextSingle = dispatch(["next", "--session", sessionId], home);
+    expect(nextSingle).toContain(`TASK ${taskId} stage=building`);
+    expect(nextSingle).toContain("NEXT bk work submit");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

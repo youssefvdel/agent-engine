@@ -21,6 +21,7 @@ import pluginDefault, {
   type ToolDefinition,
 } from "../adapters/opencode/index.ts";
 import {
+  appendUnreadInboxTailNotice,
   assertCachedPrefixStable,
   assertToolMessagesUntouched,
   collapseCarriageReturns,
@@ -721,3 +722,49 @@ test("isolated OpenCode v2.6.7 loads adapters/opencode/index.ts without touching
     }
   }
 }, 15_000);
+
+test("unread inbox tail notice preserves system prompt, cached prefix, and tool messages", async () => {
+  const messages = [
+    { role: "system", text: "You are a helpful agent." },
+    { role: "user", text: "First question" },
+    { role: "assistant", text: "First answer" },
+    { role: "tool", text: "tool output stays untouched" },
+    { role: "user", text: "Latest user prompt" },
+  ];
+  const beforeSnapshots = messages.map((m) => JSON.stringify(m));
+
+  // Empty inbox -> injects nothing, prefix & tail unchanged.
+  let unread: string | null = null;
+  let contextHandler: ((ev: unknown) => Promise<void> | void) | undefined;
+  const host: PluginHost = {
+    tool: {
+      transform: () => Promise.resolve({ dispose: () => {} }),
+      hook: () => Promise.resolve({ dispose: () => {} }),
+    },
+    session: {
+      hook: (_name, fn) => {
+        contextHandler = fn as (ev: unknown) => Promise<void> | void;
+        return Promise.resolve({ dispose: () => {} });
+      },
+    },
+  };
+  await setupBitDeskPlugin(host, {
+    defaultSession: "S-test",
+    getUnreadInboxSummary: () => unread,
+  });
+
+  await contextHandler!({ messages });
+  expect(messages.map((m) => JSON.stringify(m))).toEqual(beforeSnapshots);
+
+  // Unread message -> appends 1-line notice strictly to last user message tail.
+  unread = "[bitdesk] 1 unread inbox message(s) — call bk_inbox";
+  await contextHandler!({ messages });
+  assertToolMessagesUntouched(beforeSnapshots, messages);
+  assertCachedPrefixStable(beforeSnapshots, messages);
+  expect(messages[0]!.text).toBe("You are a helpful agent.");
+  expect(messages[4]!.text).toBe(
+    "Latest user prompt\n\n[bitdesk] 1 unread inbox message(s) — call bk_inbox",
+  );
+  // Idempotent on repeat calls for same message.
+  expect(appendUnreadInboxTailNotice({ messages }, unread)).toBe(false);
+});
