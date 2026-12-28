@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { hostname } from "node:os";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { Store, OPERATOR_SESSION, makeId, utc } from "./db.ts";
@@ -9,6 +8,7 @@ import type {
   AssignmentRow,
   EventRow,
   InboxRow,
+  Page,
   ProjectRow,
   SessionRow,
   TaskRow,
@@ -39,33 +39,86 @@ function git(path: string, ...args: string[]): string {
   }
 }
 
+function safeRealpath(target: string, label: string): string {
+  try {
+    return realpathSync(target);
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : "";
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      throw new MeldrailError("NOT_FOUND", `${label} does not exist`, 3);
+    }
+    throw new MeldrailError(
+      "GIT_ERROR",
+      `${label} is not accessible; verify permissions`,
+      8,
+    );
+  }
+}
+
 function checkedRepository(inputPath: string): {
   path: string;
   gitDir: string;
   format: string;
 } {
-  const path = realpathSync(
+  const path = safeRealpath(
     resolve(nonempty(inputPath, "repository path", 2048)),
+    "Repository path",
   );
-  const toplevel = realpathSync(git(path, "rev-parse", "--show-toplevel"));
+  const toplevel = safeRealpath(
+    git(path, "rev-parse", "--show-toplevel"),
+    "Git repository root",
+  );
   if (toplevel !== path) {
     throw new MeldrailError(
-      "GIT_ERROR",
+      "INVALID_INPUT",
       "Register the Git repository root, not a subdirectory",
       2,
     );
   }
-  const gitDir = realpathSync(git(path, "rev-parse", "--absolute-git-dir"));
+  const commonDir = safeRealpath(
+    resolve(path, git(path, "rev-parse", "--git-common-dir")),
+    "Git common directory",
+  );
   const format = git(path, "rev-parse", "--show-object-format");
   if (format !== "sha1" && format !== "sha256") {
     throw new MeldrailError("GIT_ERROR", "Unsupported Git object format", 8);
   }
-  return { path, gitDir, format };
+  return { path, gitDir: commonDir, format };
+}
+
+function parseNumericCursor(cursor: string | undefined, label: string): number {
+  if (cursor === undefined) return 0;
+  if (!/^[1-9][0-9]*$/.test(cursor)) {
+    throw new MeldrailError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
+  }
+  return nonnegativeInteger(cursor, `${label} cursor`);
+}
+
+function parseCompositeCursor(
+  cursor: string | undefined,
+  label: string,
+): { createdAt: string; id: string } | null {
+  if (cursor === undefined) return null;
+  const idx = cursor.indexOf("|");
+  if (idx <= 0 || idx === cursor.length - 1) {
+    throw new MeldrailError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
+  }
+  const createdAt = cursor.slice(0, idx);
+  const id = cursor.slice(idx + 1);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(createdAt)) {
+    throw new MeldrailError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
+  }
+  return { createdAt, id: identifier(id, `${label} cursor id`) };
 }
 
 function expiresAfter(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString();
 }
+
+const TERMINAL_TASK_STAGES = new Set(["canceled", "delivered"]);
 
 export class Engine {
   constructor(readonly store: Store) {}
@@ -136,6 +189,32 @@ export class Engine {
     return this.store.integrity();
   }
 
+  private touchSession(sessionId: string): void {
+    this.store.db
+      .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
+      .run(utc(), sessionId);
+  }
+
+  private expireStaleForSession(taskId: string, sessionId: string): void {
+    const rows = this.store.db
+      .query<AssignmentRow, [string, string]>(
+        "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND status IN ('offered','active')",
+      )
+      .all(taskId, sessionId);
+    const now = utc();
+    for (const item of rows) {
+      if (item.lease_expires_at > now) continue;
+      this.store.db
+        .query(
+          "UPDATE assignments SET status='expired',updated_at=? WHERE id=?",
+        )
+        .run(now, item.id);
+      this.event(taskId, OPERATOR_SESSION, "assignment.expired", {
+        assignmentId: item.id,
+      });
+    }
+  }
+
   registerProject(input: { path: string; name: string }): {
     project: ProjectRow;
     binding: string;
@@ -143,7 +222,7 @@ export class Engine {
     const name = nonempty(input.name, "project name", 150);
     const repo = checkedRepository(input.path);
     return this.store.write(() => {
-      const machine = hostname();
+      const machine = this.store.machineId();
       const prior = this.store.db
         .query<{ project_id: string }, [string, string]>(
           "SELECT project_id FROM repository_bindings WHERE machine_id=? AND absolute_path=?",
@@ -153,6 +232,17 @@ export class Engine {
         throw new MeldrailError(
           "ALREADY_EXISTS",
           `Repository already registered as ${prior.project_id}`,
+          4,
+        );
+      const priorGit = this.store.db
+        .query<{ project_id: string }, [string, string]>(
+          "SELECT project_id FROM repository_bindings WHERE machine_id=? AND git_dir=?",
+        )
+        .get(machine, repo.gitDir);
+      if (priorGit)
+        throw new MeldrailError(
+          "ALREADY_EXISTS",
+          `Git repository already registered as ${priorGit.project_id}`,
           4,
         );
       const projectId = makeId("P");
@@ -185,11 +275,30 @@ export class Engine {
   }
 
   listProjects(max = 5): ProjectRow[] {
-    return this.store.db
-      .query<ProjectRow, [number]>(
-        "SELECT * FROM projects ORDER BY created_at DESC,id DESC LIMIT ?",
-      )
-      .all(limit(max));
+    return this.listProjectsPage(max).items;
+  }
+
+  listProjectsPage(max = 5, cursor?: string): Page<ProjectRow> {
+    const size = limit(max);
+    const parsed = parseCompositeCursor(cursor, "projects");
+    const rows = parsed
+      ? this.store.db
+          .query<ProjectRow, [string, string, string, number]>(
+            "SELECT * FROM projects WHERE (created_at < ?) OR (created_at = ? AND id < ?) ORDER BY created_at DESC,id DESC LIMIT ?",
+          )
+          .all(parsed.createdAt, parsed.createdAt, parsed.id, size + 1)
+      : this.store.db
+          .query<ProjectRow, [number]>(
+            "SELECT * FROM projects ORDER BY created_at DESC,id DESC LIMIT ?",
+          )
+          .all(size + 1);
+    const hasMore = rows.length > size;
+    const items = hasMore ? rows.slice(0, size) : rows;
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: hasMore && last ? `${last.created_at}|${last.id}` : null,
+    };
   }
 
   registerAgent(input: {
@@ -214,12 +323,123 @@ export class Engine {
     });
   }
 
+  setAgentEnabled(agentId: string, enabled: boolean): AgentRow {
+    const id = identifier(agentId, "agent");
+    ensure(
+      id !== "A-operator" || enabled,
+      "ROLE_DENIED",
+      "Cannot disable local operator agent",
+      6,
+    );
+    return this.store.write(() => {
+      const row = this.store.db
+        .query<AgentRow, [string]>("SELECT * FROM agents WHERE id=?")
+        .get(id);
+      ensure(row, "NOT_FOUND", `Agent ${id} not found`, 3);
+      const flag = enabled ? 1 : 0;
+      if (row.enabled === flag) return row;
+      this.store.db
+        .query("UPDATE agents SET enabled=? WHERE id=?")
+        .run(flag, id);
+      if (!enabled) {
+        const activeSessions = this.store.db
+          .query<SessionRow, [string]>(
+            "SELECT * FROM sessions WHERE agent_id=? AND status='active'",
+          )
+          .all(id);
+        for (const s of activeSessions) {
+          this.closeSessionInTx(s.id, "agent disabled");
+        }
+      }
+      this.event(
+        null,
+        OPERATOR_SESSION,
+        enabled ? "agent.enabled" : "agent.disabled",
+        { agentId: id },
+      );
+      const updated = this.store.db
+        .query<AgentRow, [string]>("SELECT * FROM agents WHERE id=?")
+        .get(id);
+      ensure(updated, "NOT_FOUND", `Agent ${id} not found`, 3);
+      return updated;
+    });
+  }
+
   listAgents(max = 5): AgentRow[] {
-    return this.store.db
-      .query<AgentRow, [number]>(
-        "SELECT * FROM agents ORDER BY created_at DESC,id DESC LIMIT ?",
+    return this.listAgentsPage(max).items;
+  }
+
+  listAgentsPage(max = 5, cursor?: string): Page<AgentRow> {
+    const size = limit(max);
+    const parsed = parseCompositeCursor(cursor, "agents");
+    const rows = parsed
+      ? this.store.db
+          .query<AgentRow, [string, string, string, number]>(
+            "SELECT * FROM agents WHERE (created_at < ?) OR (created_at = ? AND id < ?) ORDER BY created_at DESC,id DESC LIMIT ?",
+          )
+          .all(parsed.createdAt, parsed.createdAt, parsed.id, size + 1)
+      : this.store.db
+          .query<AgentRow, [number]>(
+            "SELECT * FROM agents ORDER BY created_at DESC,id DESC LIMIT ?",
+          )
+          .all(size + 1);
+    const hasMore = rows.length > size;
+    const items = hasMore ? rows.slice(0, size) : rows;
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: hasMore && last ? `${last.created_at}|${last.id}` : null,
+    };
+  }
+
+  private closeSessionInTx(sessionId: string, reason: string): SessionRow {
+    const row = this.store.db
+      .query<SessionRow, [string]>("SELECT * FROM sessions WHERE id=?")
+      .get(sessionId);
+    ensure(row, "NOT_FOUND", `Session ${sessionId} not found`, 3);
+    if (row.status === "closed") return row;
+    const stamp = utc();
+    this.store.db
+      .query("UPDATE sessions SET status='closed',last_seen_at=? WHERE id=?")
+      .run(stamp, sessionId);
+    const live = this.store.db
+      .query<AssignmentRow, [string]>(
+        "SELECT * FROM assignments WHERE session_id=? AND status IN ('offered','active')",
       )
-      .all(limit(max));
+      .all(sessionId);
+    for (const item of live) {
+      this.store.db
+        .query(
+          "UPDATE assignments SET status='released',updated_at=? WHERE id=?",
+        )
+        .run(stamp, item.id);
+      this.store.db
+        .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
+        .run(stamp, item.task_id);
+      this.event(item.task_id, OPERATOR_SESSION, "assignment.released", {
+        assignmentId: item.id,
+        role: item.role,
+        reason,
+      });
+    }
+    this.event(null, OPERATOR_SESSION, "session.closed", { sessionId, reason });
+    const closed = this.store.db
+      .query<SessionRow, [string]>("SELECT * FROM sessions WHERE id=?")
+      .get(sessionId);
+    ensure(closed, "NOT_FOUND", `Session ${sessionId} not found`, 3);
+    return closed;
+  }
+
+  closeSession(sessionId: string, reason = "closed by operator"): SessionRow {
+    const id = identifier(sessionId, "session");
+    ensure(
+      id !== OPERATOR_SESSION,
+      "ROLE_DENIED",
+      "Cannot close local operator session",
+      6,
+    );
+    const cleanReason = nonempty(reason, "close reason", 500);
+    return this.store.write(() => this.closeSessionInTx(id, cleanReason));
   }
 
   startSession(input: {
@@ -292,12 +512,81 @@ export class Engine {
   }
 
   listTasks(projectId: string, max = 5): TaskRow[] {
+    return this.listTasksPage(projectId, max).items;
+  }
+
+  listTasksPage(projectId: string, max = 5, cursor?: string): Page<TaskRow> {
     this.project(projectId);
-    return this.store.db
-      .query<TaskRow, [string, number]>(
-        "SELECT * FROM tasks WHERE project_id=? ORDER BY created_at DESC,id DESC LIMIT ?",
-      )
-      .all(projectId, limit(max));
+    const size = limit(max);
+    const parsed = parseCompositeCursor(cursor, "tasks");
+    const rows = parsed
+      ? this.store.db
+          .query<TaskRow, [string, string, string, string, number]>(
+            "SELECT * FROM tasks WHERE project_id=? AND ((created_at < ?) OR (created_at = ? AND id < ?)) ORDER BY created_at DESC,id DESC LIMIT ?",
+          )
+          .all(
+            projectId,
+            parsed.createdAt,
+            parsed.createdAt,
+            parsed.id,
+            size + 1,
+          )
+      : this.store.db
+          .query<TaskRow, [string, number]>(
+            "SELECT * FROM tasks WHERE project_id=? ORDER BY created_at DESC,id DESC LIMIT ?",
+          )
+          .all(projectId, size + 1);
+    const hasMore = rows.length > size;
+    const items = hasMore ? rows.slice(0, size) : rows;
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: hasMore && last ? `${last.created_at}|${last.id}` : null,
+    };
+  }
+
+  cancelTask(input: {
+    task: string;
+    expectedVersion: number;
+    reason: string;
+  }): TaskRow {
+    const expected = nonnegativeInteger(input.expectedVersion, "if-version");
+    const reason = nonempty(input.reason, "cancel reason", 500);
+    return this.store.write(() => {
+      const task = this.task(input.task);
+      this.expectedVersion(task, expected);
+      ensure(
+        !TERMINAL_TASK_STAGES.has(task.stage),
+        "WRONG_STAGE",
+        "Task is already terminal",
+        4,
+      );
+      const stamp = utc();
+      const live = this.store.db
+        .query<AssignmentRow, [string]>(
+          "SELECT * FROM assignments WHERE task_id=? AND status IN ('offered','active')",
+        )
+        .all(task.id);
+      for (const item of live) {
+        this.store.db
+          .query(
+            "UPDATE assignments SET status='released',updated_at=? WHERE id=?",
+          )
+          .run(stamp, item.id);
+        this.event(task.id, OPERATOR_SESSION, "assignment.released", {
+          assignmentId: item.id,
+          role: item.role,
+          reason: "task canceled",
+        });
+      }
+      this.store.db
+        .query(
+          "UPDATE tasks SET stage='canceled',version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(stamp, task.id);
+      this.event(task.id, OPERATOR_SESSION, "task.canceled", { reason });
+      return this.task(task.id);
+    });
   }
 
   private expectedVersion(task: TaskRow, expected: number): void {
@@ -323,7 +612,7 @@ export class Engine {
 
   private expireStaleAssignment(taskId: string, targetRole: Role): void {
     const old = this.liveAssignment(taskId, targetRole);
-    if (!old || old.lease_expires_at! > utc()) return;
+    if (!old || old.lease_expires_at > utc()) return;
     this.store.db
       .query("UPDATE assignments SET status='expired',updated_at=? WHERE id=?")
       .run(utc(), old.id);
@@ -345,12 +634,13 @@ export class Engine {
       const task = this.task(input.task);
       this.expectedVersion(task, expected);
       ensure(
-        !["canceled", "delivered"].includes(task.stage),
+        !TERMINAL_TASK_STAGES.has(task.stage),
         "WRONG_STAGE",
         "Task is terminal",
         4,
       );
       this.expireStaleAssignment(task.id, targetRole);
+      this.expireStaleForSession(task.id, input.session);
       if (this.liveAssignment(task.id, targetRole)) {
         throw new MeldrailError(
           "ROLE_TAKEN",
@@ -358,17 +648,36 @@ export class Engine {
           4,
         );
       }
+      const otherRole = this.store.db
+        .query<AssignmentRow, [string, string, string]>(
+          "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND role<>? AND status IN ('offered','active')",
+        )
+        .get(task.id, input.session, targetRole);
+      if (otherRole) {
+        throw new MeldrailError(
+          "ROLE_DENIED",
+          `Session already holds live role ${otherRole.role} on task ${task.id}; start a separate session`,
+          6,
+        );
+      }
+      const epochRow = this.store.db
+        .query<{ next_epoch: number }, [string, string]>(
+          "SELECT COALESCE(MAX(lease_epoch),0)+1 AS next_epoch FROM assignments WHERE task_id=? AND role=?",
+        )
+        .get(task.id, targetRole);
+      const nextEpoch = epochRow?.next_epoch ?? 1;
       const assignmentId = makeId("AS");
       const stamp = utc();
       this.store.db
         .query(
-          "INSERT INTO assignments(id,task_id,session_id,role,status,lease_epoch,lease_expires_at,created_at,updated_at) VALUES (?,?,?,?,'offered',1,?,?,?)",
+          "INSERT INTO assignments(id,task_id,session_id,role,status,lease_epoch,lease_expires_at,created_at,updated_at) VALUES (?,?,?,?,'offered',?,?,?,?)",
         )
         .run(
           assignmentId,
           task.id,
           input.session,
           targetRole,
+          nextEpoch,
           expiresAfter(15),
           stamp,
           stamp,
@@ -380,6 +689,7 @@ export class Engine {
         assignmentId,
         sessionId: input.session,
         role: targetRole,
+        leaseEpoch: nextEpoch,
       });
       return this.assignment(assignmentId);
     });
@@ -398,6 +708,12 @@ export class Engine {
     const targetRole = role(input.role);
     return this.store.write(() => {
       const task = this.task(input.task);
+      ensure(
+        !TERMINAL_TASK_STAGES.has(task.stage),
+        "WRONG_STAGE",
+        "Task is terminal",
+        4,
+      );
       const item = this.liveAssignment(task.id, targetRole);
       ensure(
         item,
@@ -411,13 +727,25 @@ export class Engine {
         "Assignment belongs to another session",
         6,
       );
-      ensure(
-        item.lease_expires_at! > utc(),
-        "LEASE_EXPIRED",
-        "Assignment lease expired; ask operator to reassign",
-        6,
-      );
-      if (item.status === "active") return item; // Idempotent claim.
+      if (item.lease_expires_at <= utc()) {
+        this.store.db
+          .query(
+            "UPDATE assignments SET status='expired',updated_at=? WHERE id=?",
+          )
+          .run(utc(), item.id);
+        this.event(task.id, OPERATOR_SESSION, "assignment.expired", {
+          assignmentId: item.id,
+        });
+        throw new MeldrailError(
+          "LEASE_EXPIRED",
+          "Assignment lease expired; ask operator to reassign",
+          6,
+        );
+      }
+      if (item.status === "active") {
+        this.touchSession(session.id);
+        return item; // Idempotent claim.
+      }
       ensure(
         item.status === "offered",
         "WRONG_STAGE",
@@ -433,7 +761,44 @@ export class Engine {
       this.store.db
         .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
         .run(stamp, task.id);
+      this.touchSession(session.id);
       this.event(task.id, session.id, "assignment.claimed", {
+        assignmentId: item.id,
+        role: targetRole,
+        leaseEpoch: item.lease_epoch,
+      });
+      return this.assignment(item.id);
+    });
+  }
+
+  releaseAssignment(input: {
+    task: string;
+    session: string;
+    role: string;
+  }): AssignmentRow {
+    const session = this.session(input.session);
+    const targetRole = role(input.role);
+    return this.store.write(() => {
+      const task = this.task(input.task);
+      const item = this.liveAssignment(task.id, targetRole);
+      ensure(item, "NOT_FOUND", "No live assignment for this task and role", 3);
+      ensure(
+        item.session_id === session.id,
+        "ROLE_DENIED",
+        "Assignment belongs to another session",
+        6,
+      );
+      const stamp = utc();
+      this.store.db
+        .query(
+          "UPDATE assignments SET status='released',updated_at=? WHERE id=?",
+        )
+        .run(stamp, item.id);
+      this.store.db
+        .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
+        .run(stamp, task.id);
+      this.touchSession(session.id);
+      this.event(task.id, session.id, "assignment.released", {
         assignmentId: item.id,
         role: targetRole,
       });
@@ -453,6 +818,12 @@ export class Engine {
     return this.store.write(() => {
       const task = this.task(input.task);
       this.expectedVersion(task, expected);
+      ensure(
+        !TERMINAL_TASK_STAGES.has(task.stage),
+        "WRONG_STAGE",
+        "Task is terminal",
+        4,
+      );
       const item = this.liveAssignment(task.id, targetRole);
       ensure(item, "NOT_FOUND", "No live role assignment to revoke", 3);
       const stamp = utc();
@@ -475,16 +846,35 @@ export class Engine {
   private requireActiveAssignment(
     taskId: string,
     sessionId: string,
+    expectedRole?: Role,
   ): AssignmentRow {
     this.session(sessionId);
-    const row = this.store.db
-      .query<AssignmentRow, [string, string]>(
-        "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND status='active' ORDER BY updated_at DESC LIMIT 1",
-      )
-      .get(taskId, sessionId);
-    ensure(row, "ROLE_DENIED", "Session has no active assignment on task", 6);
+    const rows = expectedRole
+      ? this.store.db
+          .query<AssignmentRow, [string, string, string]>(
+            "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND role=? AND status='active'",
+          )
+          .all(taskId, sessionId, expectedRole)
+      : this.store.db
+          .query<AssignmentRow, [string, string]>(
+            "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND status='active'",
+          )
+          .all(taskId, sessionId);
     ensure(
-      row.lease_expires_at! > utc(),
+      rows.length > 0,
+      "ROLE_DENIED",
+      "Session has no active assignment on task",
+      6,
+    );
+    ensure(
+      rows.length === 1,
+      "INVALID_INPUT",
+      "Session holds multiple active roles on task; pass --role",
+      2,
+    );
+    const row = rows[0]!;
+    ensure(
+      row.lease_expires_at > utc(),
       "LEASE_EXPIRED",
       "Assignment expired; request reassignment",
       6,
@@ -492,17 +882,22 @@ export class Engine {
     return row;
   }
 
-  heartbeat(taskId: string, sessionId: string): AssignmentRow {
+  heartbeat(
+    taskId: string,
+    sessionId: string,
+    expectedRole?: string,
+  ): AssignmentRow {
+    const r = expectedRole === undefined ? undefined : role(expectedRole);
     return this.store.write(() => {
-      const assignment = this.requireActiveAssignment(taskId, sessionId);
+      const assignment = this.requireActiveAssignment(taskId, sessionId, r);
+      const stamp = utc();
       this.store.db
         .query(
           "UPDATE assignments SET lease_expires_at=?,updated_at=? WHERE id=?",
         )
-        .run(expiresAfter(30), utc(), assignment.id);
-      this.event(taskId, sessionId, "assignment.heartbeat", {
-        assignmentId: assignment.id,
-      });
+        .run(expiresAfter(30), stamp, assignment.id);
+      this.touchSession(sessionId);
+      // Do not append an immutable event per heartbeat to avoid journal bloat.
       return this.assignment(assignment.id);
     });
   }
@@ -510,9 +905,11 @@ export class Engine {
   next(
     taskId: string,
     sessionId: string,
+    expectedRole?: string,
   ): { task: TaskRow; assignment: AssignmentRow } {
+    const r = expectedRole === undefined ? undefined : role(expectedRole);
     const task = this.task(taskId);
-    const assignment = this.requireActiveAssignment(taskId, sessionId);
+    const assignment = this.requireActiveAssignment(taskId, sessionId, r);
     return { task, assignment };
   }
 
@@ -523,10 +920,11 @@ export class Engine {
     task?: string;
     key?: string;
   }): InboxRow {
-    const sender = this.session(input.from);
-    const recipient = this.session(input.to);
+    const fromId = identifier(input.from, "sender session");
+    const toId = identifier(input.to, "recipient session");
     const body = nonempty(input.body, "message text", 16000);
-    const task = input.task === undefined ? null : this.task(input.task).id;
+    const taskId =
+      input.task === undefined ? null : identifier(input.task, "task");
     const key =
       input.key === undefined ? null : identifier(input.key, "idempotency key");
     return this.store.write(() => {
@@ -541,12 +939,12 @@ export class Engine {
            FROM messages m JOIN message_deliveries d ON d.message_id=m.id
            WHERE m.sender_session_id=? AND m.idempotency_key=?`,
           )
-          .get(sender.id, key);
+          .get(fromId, key);
         if (old) {
           if (
             old.body !== body ||
-            old.task_id !== task ||
-            old.target_session_id !== recipient.id ||
+            old.task_id !== taskId ||
+            old.target_session_id !== toId ||
             old.kind !== "plain"
           ) {
             throw new MeldrailError(
@@ -555,11 +953,13 @@ export class Engine {
               5,
             );
           }
+          // Committed replay succeeds even if recipient later closed or lease expired.
           return old;
         }
       }
-      // Replayed committed sends may succeed after the task lease has expired.
-      // New messages still require the current active assignment.
+      const sender = this.session(fromId);
+      const recipient = this.session(toId);
+      const task = taskId === null ? null : this.task(taskId).id;
       if (task) this.requireActiveAssignment(task, sender.id);
       const result = this.store.db
         .query(
@@ -572,6 +972,7 @@ export class Engine {
           "INSERT INTO message_deliveries(message_id,target_session_id,status) VALUES (?,?,'pending')",
         )
         .run(id, recipient.id);
+      this.touchSession(sender.id);
       this.event(task, sender.id, "message.sent", {
         messageId: id,
         recipient: recipient.id,
@@ -598,15 +999,28 @@ export class Engine {
   }
 
   inbox(sessionId: string, max = 5): InboxRow[] {
+    return this.inboxPage(sessionId, max).items;
+  }
+
+  inboxPage(sessionId: string, max = 5, cursor?: string): Page<InboxRow> {
     this.session(sessionId);
-    return this.store.db
-      .query<InboxRow, [string, number]>(
+    const size = limit(max);
+    const afterId = parseNumericCursor(cursor, "inbox");
+    const rows = this.store.db
+      .query<InboxRow, [string, number, number]>(
         `SELECT m.id,m.sender_session_id,d.target_session_id,m.task_id,m.kind,m.body,d.acknowledged_at
        FROM messages m JOIN message_deliveries d ON d.message_id=m.id
-       WHERE d.target_session_id=? AND d.status='pending'
+       WHERE d.target_session_id=? AND d.status='pending' AND m.id>?
        ORDER BY m.id LIMIT ?`,
       )
-      .all(sessionId, limit(max));
+      .all(sessionId, afterId, size + 1);
+    const hasMore = rows.length > size;
+    const items = hasMore ? rows.slice(0, size) : rows;
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: hasMore && last ? String(last.id) : null,
+    };
   }
 
   message(sessionId: string, value: string): InboxRow {
@@ -622,11 +1036,13 @@ export class Engine {
     return this.store.write(() => {
       const current = this.messageForRecipient(message.id, sessionId);
       if (current.acknowledged_at !== null) return current;
+      const stamp = utc();
       this.store.db
         .query(
           "UPDATE message_deliveries SET status='acked',acknowledged_at=? WHERE message_id=? AND target_session_id=?",
         )
-        .run(utc(), message.id, sessionId);
+        .run(stamp, message.id, sessionId);
+      this.touchSession(sessionId);
       this.event(current.task_id, sessionId, "message.acknowledged", {
         messageId: message.id,
       });
@@ -635,11 +1051,30 @@ export class Engine {
   }
 
   timeline(taskId: string, max = 5): EventRow[] {
+    return this.timelinePage(taskId, max).items;
+  }
+
+  timelinePage(taskId: string, max = 5, cursor?: string): Page<EventRow> {
     this.task(taskId);
-    return this.store.db
-      .query<EventRow, [string, number]>(
-        "SELECT * FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?",
-      )
-      .all(taskId, limit(max));
+    const size = limit(max);
+    const rows =
+      cursor === undefined
+        ? this.store.db
+            .query<EventRow, [string, number]>(
+              "SELECT * FROM events WHERE task_id=? ORDER BY seq DESC LIMIT ?",
+            )
+            .all(taskId, size + 1)
+        : this.store.db
+            .query<EventRow, [string, number, number]>(
+              "SELECT * FROM events WHERE task_id=? AND seq<? ORDER BY seq DESC LIMIT ?",
+            )
+            .all(taskId, parseNumericCursor(cursor, "timeline"), size + 1);
+    const hasMore = rows.length > size;
+    const items = hasMore ? rows.slice(0, size) : rows;
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: hasMore && last ? String(last.seq) : null,
+    };
   }
 }

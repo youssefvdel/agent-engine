@@ -47,9 +47,14 @@ export type AssignmentRow = {
   role: Role;
   status: string;
   lease_epoch: number;
-  lease_expires_at: string | null;
+  lease_expires_at: string;
   created_at: string;
   updated_at: string;
+};
+
+export type Page<T> = {
+  items: T[];
+  nextCursor: string | null;
 };
 
 export type InboxRow = {

@@ -58,10 +58,16 @@ if wait "$P2"; then C2=0; else C2=$?; fi
   cat "$TEMP/"{one,two}.{out,err} >&2
   exit 1
 }
+LOSER_CODE="$(( C1 == 0 ? C2 : C1 ))"
+[[ "$LOSER_CODE" == "4" || "$LOSER_CODE" == "5" ]] || {
+  echo "unexpected loser exit code: $LOSER_CODE" >&2
+  cat "$TEMP/"{one,two}.{out,err} >&2
+  exit 1
+}
 [[ "$(sqlite3 "$MELDRAIL_HOME/meldrail.sqlite" "SELECT count(*) FROM assignments WHERE task_id='$TASK2' AND role='builder' AND status='offered';")" == 1 ]]
-echo "PASS concurrency: exactly one assignment wins"
+echo "PASS concurrency: exactly one assignment wins (loser exit=$LOSER_CODE)"
 
-# Concurrent duplicate sends with the same key are a single durable message.
+# Competing duplicate sends with the same key are a single durable message.
 ("$EXE" message send --to "$S2" --session "$S1" --text "exactly once storage" --key "race-key" > "$TEMP/a.out" 2> "$TEMP/a.err") &
 P1=$!
 ("$EXE" message send --to "$S2" --session "$S1" --text "exactly once storage" --key "race-key" > "$TEMP/b.out" 2> "$TEMP/b.err") &
@@ -72,6 +78,15 @@ diff "$TEMP/a.out" "$TEMP/b.out"
 [[ "$(sqlite3 "$MELDRAIL_HOME/meldrail.sqlite" "SELECT count(*) FROM messages WHERE idempotency_key='race-key';")" == 1 ]]
 [[ "$(sqlite3 "$MELDRAIL_HOME/meldrail.sqlite" "SELECT count(*) FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.idempotency_key='race-key';")" == 1 ]]
 echo "PASS concurrency: duplicate sends produce one message and one delivery"
+
+# Lifecycle and migrate commands via compiled binary.
+[[ "$("$EXE" migrate)" == *"applied=0"* ]]
+[[ "$("$EXE" task release "$TASK" --role builder --session "$S1")" == *"status=released"* ]]
+[[ "$("$EXE" task cancel "$TASK2" --if-version 1 --reason "smoke cleanup")" == *"state=canceled"* ]]
+[[ "$("$EXE" session close --session "$S1" --reason "done")" == *"state=closed"* ]]
+[[ "$("$EXE" agent disable "$AG1")" == *"enabled=0"* ]]
+[[ "$("$EXE" agent enable "$AG1")" == *"enabled=1"* ]]
+echo "PASS lifecycle: migrate, release, cancel, session close, agent disable/enable"
 
 # Parser and output-level safety.
 if "$EXE" inbox --session "$S2" --limit 0 > "$TEMP/invalid.out" 2>&1; then

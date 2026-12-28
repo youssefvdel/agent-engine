@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/db.ts";
 import { Engine } from "../src/engine.ts";
-import { MeldrailError, type ErrorCode } from "../src/errors.ts";
+import { MeldrailError, classify, type ErrorCode } from "../src/errors.ts";
 import { dispatch, parseCliArgs } from "../src/cli.ts";
 
 type Fixture = {
@@ -118,7 +118,15 @@ test("project identity and Git root checks", () => {
   mkdirSync(folder);
   errorCode(
     () => f.engine.registerProject({ path: folder, name: "subdirectory" }),
-    "GIT_ERROR",
+    "INVALID_INPUT",
+  );
+  errorCode(
+    () =>
+      f.engine.registerProject({
+        path: join(f.root, "does-not-exist"),
+        name: "missing",
+      }),
+    "NOT_FOUND",
   );
 });
 
@@ -505,4 +513,241 @@ test("operator revocation immediately fences a crashed session", () => {
       role: "builder",
     }).status,
   ).toBe("active");
+});
+
+test("lease_epoch increments monotonically and multi-role per session is rejected", () => {
+  const f = createFixture();
+  const t = setupTeam(f);
+  const first = f.engine.assign({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+    expectedVersion: 0,
+  });
+  expect(first.lease_epoch).toBe(1);
+  errorCode(
+    () =>
+      f.engine.assign({
+        task: t.task.id,
+        session: t.builderSession.id,
+        role: "judge",
+        expectedVersion: 1,
+      }),
+    "ROLE_DENIED",
+  );
+  f.engine.revoke({
+    task: t.task.id,
+    role: "builder",
+    expectedVersion: 1,
+    reason: "reassign",
+  });
+  const second = f.engine.assign({
+    task: t.task.id,
+    session: t.judgeSession.id,
+    role: "builder",
+    expectedVersion: 2,
+  });
+  expect(second.lease_epoch).toBe(2);
+});
+
+test("heartbeat updates last_seen_at without spamming events", () => {
+  const f = createFixture();
+  const t = setupTeam(f);
+  f.engine.assign({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+    expectedVersion: 0,
+  });
+  f.engine.claim({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+  });
+  f.engine.store.db
+    .query(
+      "UPDATE sessions SET last_seen_at='2000-01-01T00:00:00.000Z' WHERE id=?",
+    )
+    .run(t.builderSession.id);
+  const before = f.engine.timeline(t.task.id, 20).length;
+  f.engine.heartbeat(t.task.id, t.builderSession.id, "builder");
+  const after = f.engine.timeline(t.task.id, 20).length;
+  expect(after).toBe(before);
+  expect(f.engine.session(t.builderSession.id).last_seen_at).not.toBe(
+    "2000-01-01T00:00:00.000Z",
+  );
+});
+
+test("classify distinguishes UNIQUE from CHECK/FK/trigger constraints", () => {
+  expect(
+    classify(new Error("UNIQUE constraint failed: projects.id")).code,
+  ).toBe("ALREADY_EXISTS");
+  expect(
+    classify(new Error("SQLITE_CONSTRAINT_CHECK: CHECK constraint failed"))
+      .code,
+  ).toBe("CONSTRAINT_VIOLATION");
+  expect(
+    classify(new Error("SQLITE_CONSTRAINT_FOREIGNKEY: FOREIGN KEY failed"))
+      .code,
+  ).toBe("CONSTRAINT_VIOLATION");
+  expect(
+    classify(new Error("SQLITE_CONSTRAINT_TRIGGER: immutable event")).code,
+  ).toBe("CONSTRAINT_VIOLATION");
+});
+
+test("lifecycle: session close, agent disable, task cancel, and release", () => {
+  const f = createFixture();
+  const t = setupTeam(f);
+  f.engine.assign({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+    expectedVersion: 0,
+  });
+  f.engine.claim({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+  });
+  const released = f.engine.releaseAssignment({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+  });
+  expect(released.status).toBe("released");
+  const nextA = f.engine.assign({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+    expectedVersion: 3,
+  });
+  expect(nextA.lease_epoch).toBe(2);
+  f.engine.closeSession(t.builderSession.id, "exited");
+  errorCode(() => f.engine.session(t.builderSession.id), "ROLE_DENIED");
+  const disabled = f.engine.setAgentEnabled(t.judge.id, false);
+  expect(disabled.enabled).toBe(0);
+  errorCode(() => f.engine.session(t.judgeSession.id), "ROLE_DENIED");
+  const canceled = f.engine.cancelTask({
+    task: t.task.id,
+    expectedVersion: 5,
+    reason: "not needed",
+  });
+  expect(canceled.stage).toBe("canceled");
+  errorCode(
+    () =>
+      f.engine.claim({
+        task: t.task.id,
+        session: t.judgeSession.id,
+        role: "builder",
+      }),
+    "ROLE_DENIED",
+  );
+  errorCode(
+    () =>
+      f.engine.revoke({
+        task: t.task.id,
+        role: "builder",
+        expectedVersion: 6,
+        reason: "late",
+      }),
+    "WRONG_STAGE",
+  );
+});
+
+test("cursor pagination reaches beyond 20 unread messages and inbox show preserves full body", () => {
+  const f = createFixture();
+  const t = setupTeam(f);
+  const longBody = `line1\n${"x".repeat(1500)}\nline3`;
+  f.engine.send({
+    from: t.builderSession.id,
+    to: t.judgeSession.id,
+    body: longBody,
+  });
+  for (let i = 0; i < 24; i++) {
+    f.engine.send({
+      from: t.builderSession.id,
+      to: t.judgeSession.id,
+      body: `msg-${i}`,
+    });
+  }
+  const seen = new Set<number>();
+  let cursor: string | undefined;
+  while (true) {
+    const page = f.engine.inboxPage(t.judgeSession.id, 10, cursor);
+    for (const row of page.items) seen.add(row.id);
+    if (!page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  expect(seen.size).toBe(25);
+  const shown = dispatch(
+    ["inbox", "show", "M-1", "--session", t.judgeSession.id],
+    f.home,
+  );
+  expect(shown).toContain("line1\n");
+  expect(shown).toContain("\nline3");
+  expect(shown.length).toBeGreaterThan(1500);
+});
+
+test("send idempotency replay succeeds even after recipient session closes", () => {
+  const f = createFixture();
+  const t = setupTeam(f);
+  const payload = {
+    from: t.builderSession.id,
+    to: t.judgeSession.id,
+    body: "durable notice",
+    key: "closed-recipient-key",
+  };
+  const first = f.engine.send(payload);
+  f.engine.closeSession(t.judgeSession.id, "done");
+  expect(f.engine.send(payload).id).toBe(first.id);
+});
+
+test("linked Git worktree is detected as duplicate of canonical repository", () => {
+  const f = createFixture();
+  f.engine.registerProject({ path: f.repo, name: "Canonical" });
+  const wt = join(f.root, "linked-worktree");
+  execFileSync("git", ["-C", f.repo, "worktree", "add", "-q", "-b", "wt", wt]);
+  errorCode(
+    () => f.engine.registerProject({ path: wt, name: "Worktree" }),
+    "ALREADY_EXISTS",
+  );
+});
+
+test("v1 migration triggers block edits to immutable messages and entity identities", () => {
+  const f = createFixture();
+  const t = setupTeam(f);
+  f.engine.send({
+    from: t.builderSession.id,
+    to: t.judgeSession.id,
+    body: "immutable",
+  });
+  expect(() =>
+    f.engine.store.db.query("UPDATE messages SET body='tampered'").run(),
+  ).toThrow();
+  expect(() => f.engine.store.db.query("DELETE FROM messages").run()).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE projects SET id='P-fake' WHERE id=?")
+      .run(t.project.id),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE tasks SET project_id='P-fake' WHERE id=?")
+      .run(t.task.id),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE agents SET provider='spoofed' WHERE id=?")
+      .run(t.builder.id),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE sessions SET agent_id='A-fake' WHERE id=?")
+      .run(t.builderSession.id),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE repository_bindings SET project_id='P-fake'")
+      .run(),
+  ).toThrow();
 });

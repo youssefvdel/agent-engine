@@ -1,7 +1,11 @@
 /** Migration 1: the smallest complete CLI-first, two-agent collaboration kernel.
  * The 29-table target design in db/schema-target.sql is NOT installed here.
  */
-export const SCHEMA_VERSION = 1;
+export type Migration = {
+  readonly version: number;
+  readonly name: string;
+  readonly sql: string;
+};
 export const INITIAL_SCHEMA = `
 CREATE TABLE installation (
   singleton INTEGER NOT NULL PRIMARY KEY CHECK(singleton=1),
@@ -120,3 +124,10 @@ CREATE TRIGGER immutable_agent_identity BEFORE UPDATE OF id,provider,model ON ag
 CREATE TRIGGER immutable_session_identity BEFORE UPDATE OF id,agent_id ON sessions BEGIN SELECT RAISE(ABORT,'immutable session identity'); END;
 CREATE TRIGGER immutable_binding_owner BEFORE UPDATE OF project_id ON repository_bindings BEGIN SELECT RAISE(ABORT,'immutable binding owner'); END;
 `;
+
+export const MIGRATIONS: readonly Migration[] = [
+  { version: 1, name: "foundation", sql: INITIAL_SCHEMA },
+];
+
+export const SCHEMA_VERSION: number =
+  MIGRATIONS[MIGRATIONS.length - 1]!.version;

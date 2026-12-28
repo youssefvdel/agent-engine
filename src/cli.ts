@@ -2,26 +2,42 @@
 import { Store } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { MeldrailError, classify } from "./errors.ts";
+import { SCHEMA_VERSION } from "./migrations.ts";
 import { nonnegativeInteger, preview } from "./validation.ts";
+
+function sanitizeMultiline(value: string): string {
+  return Array.from(value, (char) => {
+    const c = char.charCodeAt(0);
+    return c === 127 || (c < 32 && c !== 9 && c !== 10 && c !== 13)
+      ? " "
+      : char;
+  })
+    .join("")
+    .trimEnd();
+}
 
 const HELP = `meldrail v0.1 — compact CLI-first agent collaboration
   meldrail init [--home PATH]
+  meldrail migrate [--home PATH]
   meldrail doctor | version
   meldrail project add PATH --name NAME
-  meldrail project list | project show ID
+  meldrail project list [--limit N] [--cursor C] | project show ID
   meldrail agent register --name NAME --provider PROVIDER [--model MODEL]
-  meldrail agent list
-  meldrail session start --agent ID [--adapter cli]
-  meldrail session status --session ID
+  meldrail agent list [--limit N] [--cursor C] | agent enable ID | agent disable ID
+  meldrail session start --agent ID [--adapter cli] [--external-ref REF]
+  meldrail session status --session ID | session close --session ID [--reason TEXT]
   meldrail task new --project ID --title TEXT --goal TEXT
-  meldrail task list --project ID | task show ID
+  meldrail task list --project ID [--limit N] [--cursor C] | task show ID
   meldrail task assign ID --to SESSION --role ROLE --if-version N
   meldrail task revoke ID --role ROLE --if-version N --reason TEXT
+  meldrail task cancel ID --if-version N --reason TEXT
   meldrail task claim ID --role ROLE --session ID
-  meldrail task heartbeat ID --session ID
-  meldrail task next ID --session ID | task timeline ID
+  meldrail task release ID --role ROLE --session ID
+  meldrail task heartbeat ID --session ID [--role ROLE]
+  meldrail task next ID --session ID [--role ROLE]
+  meldrail task timeline ID [--limit N] [--cursor C]
   meldrail message send --to SESSION --text TEXT --session ID [--task ID] [--key KEY]
-  meldrail inbox --session ID [--limit N]
+  meldrail inbox --session ID [--limit N] [--cursor C]
   meldrail inbox show MESSAGE --session ID
   meldrail inbox ack MESSAGE --session ID
 Default output is short plain text. No JSON or long logs.`;
@@ -45,6 +61,7 @@ const ALLOWED = new Set([
   "text",
   "key",
   "limit",
+  "cursor",
   "reason",
 ]);
 
@@ -137,7 +154,7 @@ export function dispatch(args: string[], envHome?: string): string {
   if (!group || group === "help" || group === "--help") return HELP.trimEnd();
   if (group === "version" && !action) {
     verifyFlags(p, [], 1);
-    return "meldrail v0.1.0 schema=1";
+    return `meldrail v0.1.0 schema=${SCHEMA_VERSION}`;
   }
 
   const home = envHome ?? p.flags.get("home");
@@ -149,7 +166,22 @@ export function dispatch(args: string[], envHome?: string): string {
     });
     try {
       const engine = new Engine(store);
-      return `OK install=${engine.installation()} schema=1`;
+      return `OK install=${engine.installation()} schema=${SCHEMA_VERSION}`;
+    } finally {
+      store.close();
+    }
+  }
+  if (group === "migrate" && !action) {
+    verifyFlags(p, [], 1);
+    const store = new Store({
+      ...(home === undefined ? {} : { home }),
+      migrate: true,
+    });
+    try {
+      const res = store.lastMigration!;
+      return res.applied === 0
+        ? `OK schema=${res.to} applied=0`
+        : `OK schema=${res.to} from=${res.from} applied=${res.applied}`;
     } finally {
       store.close();
     }
@@ -174,19 +206,19 @@ export function dispatch(args: string[], envHome?: string): string {
         return `OK project=${r.project.id} binding=${r.binding}`;
       }
       if (action === "list") {
-        verifyFlags(p, ["limit"], 2);
-        const rows = engine.listProjects(
+        verifyFlags(p, ["limit", "cursor"], 2);
+        const page = engine.listProjectsPage(
           p.flags.has("limit")
             ? nonnegativeInteger(get(p.flags, "limit"), "limit", 20)
             : 5,
+          p.flags.get("cursor"),
         );
-        return rows.length
-          ? rows
-              .map(
-                (r) => `PROJECT ${r.id} ${r.status} "${preview(r.name, 70)}"`,
-              )
-              .join("\n")
-          : "EMPTY projects";
+        if (page.items.length === 0) return "EMPTY projects";
+        const lines = page.items.map(
+          (r) => `PROJECT ${r.id} ${r.status} "${preview(r.name, 70)}"`,
+        );
+        if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
+        return lines.join("\n");
       }
       if (action === "show") {
         verifyFlags(p, [], 3);
@@ -206,21 +238,26 @@ export function dispatch(args: string[], envHome?: string): string {
         });
         return `OK agent=${r.id} provider=${preview(r.provider, 40)}`;
       }
+      if (action === "enable" || action === "disable") {
+        verifyFlags(p, [], 3);
+        const r = engine.setAgentEnabled(p.words[2]!, action === "enable");
+        return `OK agent=${r.id} enabled=${r.enabled}`;
+      }
       if (action === "list") {
-        verifyFlags(p, ["limit"], 2);
-        const rows = engine.listAgents(
+        verifyFlags(p, ["limit", "cursor"], 2);
+        const page = engine.listAgentsPage(
           p.flags.has("limit")
             ? nonnegativeInteger(get(p.flags, "limit"), "limit", 20)
             : 5,
+          p.flags.get("cursor"),
         );
-        return rows.length
-          ? rows
-              .map(
-                (r) =>
-                  `AGENT ${r.id} "${preview(r.display_name, 50)}" provider=${preview(r.provider, 50)}`,
-              )
-              .join("\n")
-          : "EMPTY agents";
+        if (page.items.length === 0) return "EMPTY agents";
+        const lines = page.items.map(
+          (r) =>
+            `AGENT ${r.id} "${preview(r.display_name, 50)}" provider=${preview(r.provider, 50)} enabled=${r.enabled}`,
+        );
+        if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
+        return lines.join("\n");
       }
     }
 
@@ -241,6 +278,14 @@ export function dispatch(args: string[], envHome?: string): string {
         const r = engine.session(sid(p.flags));
         return `SESSION ${r.id} agent=${r.agent_id} state=${r.status}`;
       }
+      if (action === "close") {
+        verifyFlags(p, ["session", "reason"], 2);
+        const r = engine.closeSession(
+          sid(p.flags),
+          p.flags.get("reason") ?? "closed by operator",
+        );
+        return `OK session=${r.id} state=${r.status}`;
+      }
     }
 
     if (group === "task") {
@@ -254,18 +299,20 @@ export function dispatch(args: string[], envHome?: string): string {
         return `OK task=${r.id} state=${r.stage} version=${r.version}`;
       }
       if (action === "list") {
-        verifyFlags(p, ["project", "limit"], 2);
-        const rows = engine.listTasks(
+        verifyFlags(p, ["project", "limit", "cursor"], 2);
+        const page = engine.listTasksPage(
           get(p.flags, "project"),
           p.flags.has("limit")
             ? nonnegativeInteger(get(p.flags, "limit"), "limit", 20)
             : 5,
+          p.flags.get("cursor"),
         );
-        return rows.length
-          ? rows
-              .map((r) => `TASK ${r.id} ${r.stage} "${preview(r.title, 60)}"`)
-              .join("\n")
-          : "EMPTY tasks";
+        if (page.items.length === 0) return "EMPTY tasks";
+        const lines = page.items.map(
+          (r) => `TASK ${r.id} ${r.stage} "${preview(r.title, 60)}"`,
+        );
+        if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
+        return lines.join("\n");
       }
       if (action === "show") {
         verifyFlags(p, [], 3);
@@ -283,7 +330,7 @@ export function dispatch(args: string[], envHome?: string): string {
             "if-version",
           ),
         });
-        return `OK assignment=${r.id} role=${r.role} status=${r.status}`;
+        return `OK assignment=${r.id} role=${r.role} epoch=${r.lease_epoch} status=${r.status}`;
       }
       if (action === "revoke") {
         verifyFlags(p, ["task", "role", "if-version", "reason"], [2, 3]);
@@ -298,6 +345,18 @@ export function dispatch(args: string[], envHome?: string): string {
         });
         return `OK assignment=${r.id} status=${r.status}`;
       }
+      if (action === "cancel") {
+        verifyFlags(p, ["task", "if-version", "reason"], [2, 3]);
+        const r = engine.cancelTask({
+          task: chooseTask(p.words, p.flags),
+          expectedVersion: nonnegativeInteger(
+            get(p.flags, "if-version"),
+            "if-version",
+          ),
+          reason: get(p.flags, "reason"),
+        });
+        return `OK task=${r.id} state=${r.stage} version=${r.version}`;
+      }
       if (action === "claim") {
         verifyFlags(p, ["task", "role", "session"], [2, 3]);
         const r = engine.claim({
@@ -305,34 +364,51 @@ export function dispatch(args: string[], envHome?: string): string {
           session: sid(p.flags),
           role: get(p.flags, "role"),
         });
-        return `OK assignment=${r.id} role=${r.role} status=${r.status}`;
+        return `OK assignment=${r.id} role=${r.role} epoch=${r.lease_epoch} status=${r.status}`;
+      }
+      if (action === "release") {
+        verifyFlags(p, ["task", "role", "session"], [2, 3]);
+        const r = engine.releaseAssignment({
+          task: chooseTask(p.words, p.flags),
+          session: sid(p.flags),
+          role: get(p.flags, "role"),
+        });
+        return `OK assignment=${r.id} status=${r.status}`;
       }
       if (action === "heartbeat") {
-        verifyFlags(p, ["task", "session"], [2, 3]);
-        const r = engine.heartbeat(chooseTask(p.words, p.flags), sid(p.flags));
+        verifyFlags(p, ["task", "session", "role"], [2, 3]);
+        const r = engine.heartbeat(
+          chooseTask(p.words, p.flags),
+          sid(p.flags),
+          p.flags.get("role"),
+        );
         return `OK assignment=${r.id} lease=renewed`;
       }
       if (action === "next") {
-        verifyFlags(p, ["task", "session"], [2, 3]);
-        const r = engine.next(chooseTask(p.words, p.flags), sid(p.flags));
+        verifyFlags(p, ["task", "session", "role"], [2, 3]);
+        const r = engine.next(
+          chooseTask(p.words, p.flags),
+          sid(p.flags),
+          p.flags.get("role"),
+        );
         return `TASK ${r.task.id} stage=${r.task.stage} role=${r.assignment.role} version=${r.task.version}\nWAIT contract/plan workflow is specified but not implemented in v0.1\nDO use message send and inbox for coordination`;
       }
       if (action === "timeline") {
-        verifyFlags(p, ["task", "limit"], [2, 3]);
-        const rows = engine.timeline(
+        verifyFlags(p, ["task", "limit", "cursor"], [2, 3]);
+        const page = engine.timelinePage(
           chooseTask(p.words, p.flags),
           p.flags.has("limit")
             ? nonnegativeInteger(get(p.flags, "limit"), "limit", 20)
             : 5,
+          p.flags.get("cursor"),
         );
-        return rows.length
-          ? rows
-              .map(
-                (r) =>
-                  `EVENT E-${r.seq} ${r.type} by=${r.actor_session_id ?? "system"}`,
-              )
-              .join("\n")
-          : "EMPTY events";
+        if (page.items.length === 0) return "EMPTY events";
+        const lines = page.items.map(
+          (r) =>
+            `EVENT E-${r.seq} ${r.type} by=${r.actor_session_id ?? "system"}`,
+        );
+        if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
+        return lines.join("\n");
       }
     }
 
@@ -354,7 +430,7 @@ export function dispatch(args: string[], envHome?: string): string {
       if (action === "show") {
         verifyFlags(p, ["session"], 3);
         const r = engine.message(sid(p.flags), p.words[2]!);
-        return `MSG M-${r.id} from=${r.sender_session_id} task=${r.task_id ?? "-"}\nTEXT ${preview(r.body, 1000)}`;
+        return `MSG M-${r.id} from=${r.sender_session_id} task=${r.task_id ?? "-"}\nTEXT ${sanitizeMultiline(r.body)}`;
       }
       if (action === "ack") {
         verifyFlags(p, ["session"], 3);
@@ -362,19 +438,18 @@ export function dispatch(args: string[], envHome?: string): string {
         return `OK message=M-${r.id} status=acked`;
       }
       if (!action) {
-        verifyFlags(p, ["limit", "session"], 1);
+        verifyFlags(p, ["limit", "cursor", "session"], 1);
         const max = p.flags.has("limit")
           ? nonnegativeInteger(get(p.flags, "limit"), "limit", 20)
           : 5;
-        const rows = engine.inbox(sid(p.flags), max);
-        return rows.length
-          ? rows
-              .map(
-                (r) =>
-                  `MSG M-${r.id} task=${r.task_id ?? "-"} from=${r.sender_session_id} "${preview(r.body, 90)}"`,
-              )
-              .join("\n")
-          : "EMPTY inbox";
+        const page = engine.inboxPage(sid(p.flags), max, p.flags.get("cursor"));
+        if (page.items.length === 0) return "EMPTY inbox";
+        const lines = page.items.map(
+          (r) =>
+            `MSG M-${r.id} task=${r.task_id ?? "-"} from=${r.sender_session_id} "${preview(r.body, 90)}"`,
+        );
+        if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
+        return lines.join("\n");
       }
     }
 

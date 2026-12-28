@@ -7,13 +7,19 @@ export type ErrorCode =
   | "WRONG_STAGE"
   | "ROLE_TAKEN"
   | "VERSION_CONFLICT"
+  | "STALE_DRAFT"
+  | "STALE_ARTIFACT"
+  | "STALE_SNAPSHOT"
+  | "MISSING_EVIDENCE"
   | "LEASE_EXPIRED"
   | "ROLE_DENIED"
   | "SESSION_REQUIRED"
   | "IDEMPOTENCY_CONFLICT"
   | "RECIPIENT_DENIED"
+  | "CHECK_FAILED"
   | "GIT_ERROR"
   | "SCHEMA_MISMATCH"
+  | "CONSTRAINT_VIOLATION"
   | "DB_BUSY"
   | "IO_FAILURE"
   | "INTERNAL";
@@ -53,12 +59,21 @@ export function classify(error: unknown): MeldrailError {
   }
   if (
     error instanceof Error &&
-    /SQLITE_CONSTRAINT|UNIQUE constraint failed/i.test(error.message)
+    /UNIQUE constraint failed|PRIMARY KEY constraint failed/i.test(
+      error.message,
+    )
   ) {
     return new MeldrailError(
       "ALREADY_EXISTS",
       "A unique record already exists",
       4,
+    );
+  }
+  if (error instanceof Error && /SQLITE_CONSTRAINT/i.test(error.message)) {
+    return new MeldrailError(
+      "CONSTRAINT_VIOLATION",
+      "Database invariant rejected the operation",
+      9,
     );
   }
   return new MeldrailError(
