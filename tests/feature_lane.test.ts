@@ -192,10 +192,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   ]);
 
   const checkNext = (session: string, expectedStage: string) => {
-    const out = dispatch(
-      ["task", "next", task.id, "--session", session],
-      f.home,
-    );
+    const out = dispatch(["next", task.id, "--session", session], f.home);
     const lines = out.split("\n");
     expect(lines.length).toBeLessThanOrEqual(4);
     expect(lines[0]).toContain(`stage=${expectedStage}`);
@@ -386,26 +383,20 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   const plId = field(plOut, "plan");
   // current_plan_id remains null until judge approves
   expect(f.engine.task(task.id).current_plan_id).toBeNull();
-  const planShowTask = dispatch(["plan", "show", task.id], f.home);
+  const planShowTask = dispatch(["show", plId], f.home);
   expect(planShowTask.split("\n").length).toBeLessThanOrEqual(4);
   expect(planShowTask).toContain(`PLAN ${plId}`);
-  const planShowStep = dispatch(
-    ["plan", "show", plId, "--step", "P-1"],
-    f.home,
-  );
+  const planShowStep = dispatch(["show", plId, "--step", "P-1"], f.home);
   expect(planShowStep.split("\n").length).toBeLessThanOrEqual(4);
   expect(planShowStep).toContain("step=P-1");
 
   // Stage: plan_review
   expect(checkNext(team.sessions.judge, "plan_review")).toContain(
-    `review show ${plId}`,
+    `show ${plId}`,
   );
   expect(checkNext(team.sessions.planner, "plan_review")).toContain("WAIT");
   expect(
-    dispatch(
-      ["review", "show", plId, "--session", team.sessions.judge],
-      f.home,
-    ),
+    dispatch(["show", plId, "--session", team.sessions.judge], f.home),
   ).toContain(`ARTIFACT ${plId} kind=plan`);
   tVer = f.engine.task(task.id).version;
   expect(
@@ -465,7 +456,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
 
   // Stage: work_review
   expect(checkNext(team.sessions.judge, "work_review")).toContain(
-    `review show ${workId}`,
+    `show ${workId}`,
   );
   expect(checkNext(team.sessions.builder, "work_review")).toContain("WAIT");
   tVer = f.engine.task(task.id).version;
@@ -522,7 +513,7 @@ test("research_waived feature task skips researching directly to planning", () =
   expect(task.stage).toBe("planning");
   const team = setupTeam(f, task.id, ["planner", "judge"]);
   const nextOut = dispatch(
-    ["task", "next", task.id, "--session", team.sessions.planner],
+    ["next", task.id, "--session", team.sessions.planner],
     f.home,
   );
   expect(nextOut).toContain("research=waived");
@@ -698,7 +689,7 @@ test("plan review reject -> planning -> resolve -> new plan -> approve repair cy
 
   // task next in planning surfaces rejected review and unresolved finding
   const nextPlanning = dispatch(
-    ["task", "next", task.id, "--session", team.sessions.planner],
+    ["next", task.id, "--session", team.sessions.planner],
     f.home,
   );
   expect(nextPlanning).toContain(`FIX review=${rejected.review.id}`);
@@ -845,7 +836,7 @@ test("work review reject -> building -> resolve -> new work -> check -> approve 
 
   // task next in building surfaces rejected review and finding
   const nextBuild = dispatch(
-    ["task", "next", task.id, "--session", team.sessions.builder],
+    ["next", task.id, "--session", team.sessions.builder],
     f.home,
   );
   expect(nextBuild).toContain(`FIX review=${rej.review.id}`);
@@ -1003,7 +994,7 @@ test("contract start --revise + seal rev>=2 invalidates plans/work, abandons dra
 
   // task next surfaces active contract revision draft
   const nextDuringRevise = dispatch(
-    ["task", "next", task.id, "--session", team.sessions.orchestrator],
+    ["next", task.id, "--session", team.sessions.orchestrator],
     f.home,
   );
   expect(nextDuringRevise).toContain("DRAFT contract=");
@@ -1112,7 +1103,7 @@ test("contract start --revise + seal rev>=2 invalidates plans/work, abandons dra
     reason: "hold",
   });
   const pausedNext = dispatch(
-    ["task", "next", task.id, "--session", team.sessions.builder],
+    ["next", task.id, "--session", team.sessions.builder],
     f.home,
   );
   expect(pausedNext).toContain("WAIT task is paused");
@@ -1125,7 +1116,7 @@ test("contract start --revise + seal rev>=2 invalidates plans/work, abandons dra
   });
   expect(canceled.stage).toBe("canceled");
   const canceledNext = dispatch(
-    ["task", "next", task.id, "--session", OPERATOR_SESSION],
+    ["next", task.id, "--session", OPERATOR_SESSION],
     f.home,
   );
   expect(canceledNext).toContain("DONE task is canceled");

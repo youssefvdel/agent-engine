@@ -752,10 +752,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "task next (building)",
-        ["task", "next", taskPatch],
+        ["next", taskPatch],
         runCliSync(
           bin,
-          ["task", "next", taskPatch, "--session", sesBuilder],
+          ["next", taskPatch, "--session", sesBuilder],
           env,
           repo,
         ),
@@ -795,10 +795,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "task next (verifying)",
-        ["task", "next", taskPatch],
+        ["next", taskPatch],
         runCliSync(
           bin,
-          ["task", "next", taskPatch, "--session", sesBuilder],
+          ["next", taskPatch, "--session", sesBuilder],
           env,
           repo,
         ),
@@ -823,13 +823,8 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "task next (work_review)",
-        ["task", "next", taskPatch],
-        runCliSync(
-          bin,
-          ["task", "next", taskPatch, "--session", sesJudge],
-          env,
-          repo,
-        ),
+        ["next", taskPatch],
+        runCliSync(bin, ["next", taskPatch, "--session", sesJudge], env, repo),
       ),
     );
 
@@ -1078,10 +1073,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "task next (researching)",
-        ["task", "next", taskFeat],
+        ["next", taskFeat],
         runCliSync(
           bin,
-          ["task", "next", taskFeat, "--session", sesExplorer],
+          ["next", taskFeat, "--session", sesExplorer],
           env,
           repo,
         ),
@@ -1144,13 +1139,8 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "task next (planning)",
-        ["task", "next", taskFeat],
-        runCliSync(
-          bin,
-          ["task", "next", taskFeat, "--session", sesPlanner],
-          env,
-          repo,
-        ),
+        ["next", taskFeat],
+        runCliSync(bin, ["next", taskFeat, "--session", sesPlanner], env, repo),
       ),
     );
     featSteps.push(
@@ -1208,13 +1198,8 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "task next (plan_review)",
-        ["task", "next", taskFeat],
-        runCliSync(
-          bin,
-          ["task", "next", taskFeat, "--session", sesJudge],
-          env,
-          repo,
-        ),
+        ["next", taskFeat],
+        runCliSync(bin, ["next", taskFeat, "--session", sesJudge], env, repo),
       ),
     );
     const rPlanFind = runCliSync(
@@ -1272,7 +1257,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     // Plan repair
     const rNextPlanRepair = runCliSync(
       bin,
-      ["task", "next", taskFeat, "--session", sesPlanner],
+      ["next", taskFeat, "--session", sesPlanner],
       env,
       repo,
     );
@@ -1280,7 +1265,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "task next (planning repair)",
-        ["task", "next", taskFeat],
+        ["next", taskFeat],
         rNextPlanRepair,
       ),
     );
@@ -1481,7 +1466,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
 
     const rNextWorkRepair = runCliSync(
       bin,
-      ["task", "next", taskFeat, "--session", sesBuilder],
+      ["next", taskFeat, "--session", sesBuilder],
       env,
       repo,
     );
@@ -1489,7 +1474,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "task next (building repair)",
-        ["task", "next", taskFeat],
+        ["next", taskFeat],
         rNextWorkRepair,
       ),
     );
@@ -1591,13 +1576,8 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "task next (verified)",
-        ["task", "next", taskFeat],
-        runCliSync(
-          bin,
-          ["task", "next", taskFeat, "--session", sesJudge],
-          env,
-          repo,
-        ),
+        ["next", taskFeat],
+        runCliSync(bin, ["next", taskFeat, "--session", sesJudge], env, repo),
       ),
     );
     featSteps.push(
@@ -2290,10 +2270,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     // ------------------------------------------------------------------
     const latencyCommands: Array<{ label: string; args: string[] }> = [
       { label: "version", args: ["version"] },
-      { label: "task show", args: ["task", "show", taskFeat] },
+      { label: "task show", args: ["show", taskFeat] },
       {
         label: "task next",
-        args: ["task", "next", taskFeat, "--session", sesJudge],
+        args: ["next", taskFeat, "--session", sesJudge],
       },
       { label: "inbox", args: ["inbox", "--session", sesJudge] },
       { label: "doctor", args: ["doctor"] },

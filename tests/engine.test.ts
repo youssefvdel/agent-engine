@@ -405,10 +405,7 @@ test("CLI output is compact plain text and does not leak JSON", () => {
 });
 
 test("CLI parser rejects duplicate/unknown flags and missing values", () => {
-  errorCode(
-    () => parseCliArgs(["task", "show", "T-1", "--foo", "bar"]),
-    "USAGE",
-  );
+  errorCode(() => parseCliArgs(["show", "T-1", "--foo", "bar"]), "USAGE");
   errorCode(
     () => parseCliArgs(["inbox", "--session", "S-1", "--session", "S-2"]),
     "USAGE",
@@ -688,7 +685,7 @@ test("cursor pagination reaches beyond 20 unread messages and inbox show preserv
   }
   expect(seen.size).toBe(25);
   const shown = dispatch(
-    ["inbox", "show", "M-1", "--session", t.judgeSession.id],
+    ["show", "M-1", "--session", t.judgeSession.id],
     f.home,
   );
   expect(shown).toContain("line1\n");
@@ -1263,11 +1260,11 @@ test("bk start, session ensure, and top-level bk next automate setup and discove
     );
     const agentId = ag.match(/agent=([^ ]+)/)![1]!;
     const s1 = dispatch(
-      ["session", "ensure", "--agent", agentId, "--external-ref", "tab-1"],
+      ["session", "start", "--agent", agentId, "--external-ref", "tab-1"],
       home,
     );
     const s2 = dispatch(
-      ["session", "ensure", "--agent", agentId, "--external-ref", "tab-1"],
+      ["session", "start", "--agent", agentId, "--external-ref", "tab-1"],
       home,
     );
     expect(s1).toBe(s2);

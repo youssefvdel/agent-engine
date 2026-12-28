@@ -373,7 +373,7 @@ export function buildToolDefinitions(
         if (!task.ok) return { content: task.error };
         const session = resolveSessionArg(raw.session, options.defaultSession);
         if (!session.ok) return { content: session.error };
-        const argv = ["task", "next", task.value, "--session", session.value];
+        const argv = ["next", task.value, "--session", session.value];
         if (raw.role !== undefined) {
           const role = validateString(raw.role, "role", 64);
           if (!role.ok) return { content: role.error };
@@ -435,7 +435,7 @@ export function buildToolDefinitions(
           const msg = validateString(input.message, "message", 64, false);
           if (!msg.ok) return { content: msg.error };
           return await execCli(
-            ["inbox", "show", msg.value, "--session", session.value],
+            ["show", msg.value, "--session", session.value],
             context,
           );
         }
@@ -724,7 +724,7 @@ export function buildToolDefinitions(
           false,
         );
         if (!artifactId.ok) return { content: artifactId.error };
-        const argv = ["review", "show", artifactId.value];
+        const argv = ["show", artifactId.value];
         if (raw.session !== undefined) {
           const session = validateString(raw.session, "session", 128);
           if (!session.ok) return { content: session.error };

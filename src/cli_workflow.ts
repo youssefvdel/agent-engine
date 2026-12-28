@@ -4,7 +4,6 @@ import {
   chooseSubTask,
   chooseTask,
   getFlag,
-  sanitizeMultiline,
   usage,
   verifyFlags,
   type Parsed,
@@ -82,7 +81,7 @@ export function formatTaskNext(
   if (caller.task.stage === "plan_review") {
     const planId = ctx.latestPlan?.id ?? "-";
     if (caller.role === "judge" || caller.role === "operator") {
-      return `${head}\nREAD plan=${planId} contract=${caller.task.current_contract_id ?? "-"}\nDO review plan and approve or reject\nNEXT bk review show ${planId} --session ${caller.sessionId}`;
+      return `${head}\nREAD plan=${planId} contract=${caller.task.current_contract_id ?? "-"}\nDO review plan and approve or reject\nNEXT bk show ${planId} --session ${caller.sessionId}`;
     }
     return `${head}\nREAD plan=${planId}\nWAIT for judge plan review`;
   }
@@ -132,7 +131,7 @@ export function formatTaskNext(
   }
   if (caller.task.stage === "work_review") {
     if (caller.role === "judge" || caller.role === "operator") {
-      return `${head}\nREAD work=${caller.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nDO review work and approve or reject\nNEXT bk review show ${caller.task.current_work_id ?? ""} --session ${caller.sessionId}`;
+      return `${head}\nREAD work=${caller.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nDO review work and approve or reject\nNEXT bk show ${caller.task.current_work_id ?? ""} --session ${caller.sessionId}`;
     }
     return `${head}\nREAD work=${caller.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nWAIT for judge work review`;
   }
@@ -452,27 +451,6 @@ function handlePlan(
     });
     return r.outputText;
   }
-  if (action === "show") {
-    verifyFlags(p, ["step"], 3);
-    const stepKey = p.flags.get("step");
-    const r = engine.planShow({
-      id: p.words[2]!,
-      ...(stepKey === undefined ? {} : { stepKey }),
-    });
-    if (r.selectedStep) {
-      return [
-        `PLAN ${r.plan.id} rev=${r.plan.revision} task=${r.plan.task_id} step=${r.selectedStep.key} order=${r.selectedStep.order}`,
-        `TITLE ${preview(r.selectedStep.title, 120)}`,
-        `REQS ${r.selectedStep.reqKeys.join(",") || "-"}`,
-        `DETAIL ${preview(r.selectedStep.detail, 240)}`,
-      ].join("\n");
-    }
-    return [
-      `PLAN ${r.plan.id} rev=${r.plan.revision} task=${r.plan.task_id} contract=${r.plan.contract_id}`,
-      `STEPS ${r.steps.length} REQS ${r.coveredReqs.join(",") || "-"}`,
-      `SUMMARY ${preview(r.plan.summary, 140)}`,
-    ].join("\n");
-  }
   if (action === "step") {
     const sub = p.words[2];
     const taskArg = chooseSubTask(p.words, p.flags);
@@ -558,16 +536,6 @@ function handleCheck(
       )
       .join("\n");
   }
-  if (action === "show") {
-    verifyFlags(p, [], 3);
-    const { run, check } = engine.checkShow(p.words[2]!);
-    return [
-      `CHECK_RUN ${run.id} key=${check.check_key} status=${run.status} attempt=${run.attempt} exit=${run.exit_code ?? "-"} duration_ms=${run.duration_ms ?? "-"}`,
-      `TASK ${run.task_id} work=${run.work_artifact_id} snapshot=${run.snapshot_id} error=${run.error_code ?? "-"}`,
-      `OBJECTS stdout=${run.stdout_sha256 ? run.stdout_sha256.slice(0, 12) : "-"} stderr=${run.stderr_sha256 ? run.stderr_sha256.slice(0, 12) : "-"}`,
-      `SUMMARY ${preview(run.summary ?? "-", 140)}`,
-    ].join("\n");
-  }
   if (action === "recover") {
     verifyFlags(p, ["task"], [2, 3]);
     const positional = p.words[2];
@@ -594,20 +562,6 @@ function handleReview(
   p: Parsed,
   engine: Engine,
 ): string | null {
-  if (action === "show") {
-    verifyFlags(p, ["session"], 3);
-    const sessionId = p.flags.get("session") ?? process.env.BITDESK_SESSION;
-    const r = engine.reviewShow({
-      artifactId: p.words[2]!,
-      ...(sessionId === undefined ? {} : { sessionId }),
-    });
-    return [
-      `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
-      `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
-      `OPEN_FINDINGS ${r.openFindings}`,
-      `SUMMARY ${preview(r.artifact.summary, 140)}`,
-    ].join("\n");
-  }
   if (action === "finding" && p.words[2] === "add") {
     verifyFlags(p, ["severity", "text", "text-file", "req", "session"], 4);
     const text = resolveTextInput(
@@ -700,17 +654,6 @@ export function dispatchWorkflowGroup(
     return r.outputText;
   }
   if (group === "check") return handleCheck(action, p, engine);
-  if (group === "evidence" && action === "show") {
-    verifyFlags(p, ["lines"], 3);
-    const maxLines = p.flags.has("lines")
-      ? nonnegativeInteger(getFlag(p.flags, "lines"), "lines", 200)
-      : 40;
-    const res = engine.evidenceShow(p.words[2]!, maxLines);
-    const header = `OBJECT ${res.row.sha256.slice(0, 12)} bytes=${res.row.byte_size} truncated=${res.truncated ? 1 : 0}`;
-    return res.excerpt.length > 0
-      ? `${header}\n${sanitizeMultiline(res.excerpt)}`
-      : header;
-  }
   if (group === "review") return handleReview(action, p, engine);
   return null;
 }

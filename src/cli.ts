@@ -211,11 +211,6 @@ export function dispatch(args: string[], envHome?: string): string {
         if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
         return lines.join("\n");
       }
-      if (action === "show") {
-        verifyFlags(p, [], 3);
-        const r = engine.project(p.words[2]!);
-        return `PROJECT ${r.id} state=${r.status} version=${r.version}\nNAME ${preview(r.name, 120)}`;
-      }
     }
 
     if (group === "agent") {
@@ -253,7 +248,7 @@ export function dispatch(args: string[], envHome?: string): string {
     }
 
     if (group === "session") {
-      if (action === "start" || action === "ensure") {
+      if (action === "start") {
         verifyFlags(p, ["agent", "adapter", "external-ref"], 2);
         const adapter = p.flags.get("adapter");
         const externalRef = p.flags.get("external-ref");
@@ -263,7 +258,7 @@ export function dispatch(args: string[], envHome?: string): string {
           ...(externalRef === undefined ? {} : { externalRef }),
         };
         const r =
-          action === "ensure"
+          externalRef !== undefined
             ? engine.ensureSession(input)
             : engine.startSession(input);
         return `OK session=${r.id} agent=${r.agent_id}`;
@@ -344,6 +339,16 @@ export function dispatch(args: string[], envHome?: string): string {
       }
       if (targetId.startsWith("PL-")) {
         const stepKey = p.flags.get("step");
+        const sessionId = p.flags.get("session");
+        if (sessionId !== undefined && stepKey === undefined) {
+          const r = engine.reviewShow({ artifactId: targetId, sessionId });
+          return [
+            `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
+            `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
+            `OPEN_FINDINGS ${r.openFindings}`,
+            `SUMMARY ${preview(r.artifact.summary, 140)}`,
+          ].join("\n");
+        }
         const r = engine.planShow({
           id: targetId,
           ...(stepKey === undefined ? {} : { stepKey }),
@@ -528,11 +533,6 @@ export function dispatch(args: string[], envHome?: string): string {
         }
         return lines.join("\n");
       }
-      if (action === "show") {
-        verifyFlags(p, [], 3);
-        const r = engine.task(p.words[2]!);
-        return `TASK ${r.id} stage=${r.stage} lane=${r.lane} paused=${r.paused} version=${r.version} project=${r.project_id}\nGOAL ${preview(r.goal, 110)}`;
-      }
       if (action === "assign") {
         verifyFlags(p, ["task", "to", "role", "if-version"], [2, 3]);
         const r = engine.assign({
@@ -616,32 +616,6 @@ export function dispatch(args: string[], envHome?: string): string {
         );
         return `OK assignment=${r.id} lease=renewed`;
       }
-      if (action === "next") {
-        verifyFlags(p, ["task", "session", "role"], [2, 3]);
-        const r = engine.nextForCaller(
-          chooseTask(p.words, p.flags),
-          callerSession(p.flags),
-          p.flags.get("role"),
-        );
-        return formatTaskNext(engine, r);
-      }
-      if (action === "timeline") {
-        verifyFlags(p, ["task", "limit", "cursor"], [2, 3]);
-        const page = engine.timelinePage(
-          chooseTask(p.words, p.flags),
-          p.flags.has("limit")
-            ? nonnegativeInteger(getFlag(p.flags, "limit"), "limit", 20)
-            : 5,
-          p.flags.get("cursor"),
-        );
-        if (page.items.length === 0) return "EMPTY events";
-        const lines = page.items.map(
-          (r) =>
-            `EVENT E-${r.seq} ${r.type} by=${r.actor_session_id ?? "system"}`,
-        );
-        if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
-        return lines.join("\n");
-      }
     }
 
     const wfOut = dispatchWorkflowGroup(group, action, p, engine);
@@ -668,11 +642,6 @@ export function dispatch(args: string[], envHome?: string): string {
     }
 
     if (group === "inbox") {
-      if (action === "show") {
-        verifyFlags(p, ["session"], 3);
-        const r = engine.message(callerSession(p.flags), p.words[2]!);
-        return `MSG M-${r.id} from=${r.sender_session_id} task=${r.task_id ?? "-"}\nTEXT ${sanitizeMultiline(r.body)}`;
-      }
       if (action === "ack") {
         verifyFlags(p, ["session"], 3);
         const r = engine.acknowledge(callerSession(p.flags), p.words[2]!);

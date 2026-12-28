@@ -1,25 +1,25 @@
 export const TOP_HELP = `bk (bitdesk) v0.0.1 — local Git-like task, review & check desk for AI agents
 usage: bk <command> [<args>] [--help]
 
-Start & inspect (git / gh style):
+Start & inspect (one canonical command per action):
   start      Auto-init repo, create task + contract, optionally assign
-  status     Show current session, active tasks, and unread inbox count
+  status     Show current session, active task, and unread inbox count
   next       Show the single next action for your active task
   show       Inspect any ID (T-*, P-*, PL-*, W-*, CR-*, M-*, or sha256)
-  log        Show task event history (alias for 'task timeline')
+  log        Show task event history
 
 Workflow & coordination:
   task       Manage tasks, roles, leases, dependencies, and schedule graph
   contract   Draft and seal requirements + argv acceptance checks
   research   Stage and submit verified research findings
-  plan       Stage steps, submit plans, and inspect plan revisions
+  plan       Stage steps and submit plans
   work       Submit clean Git snapshots for verification
-  check      Run detached-worktree checks, list, show, or recover stale runs
-  review     Inspect artifacts, add/resolve findings, approve or reject
-  inbox      Read and acknowledge session messages ('message send' to reply)
-  project    Register and inspect Git repositories
+  check      Run detached-worktree checks, list, or recover stale runs
+  review     Add/resolve findings, approve or reject artifacts
+  inbox      List unread messages and ack ('message send' to reply)
+  project    Register and list Git repositories
   agent      Register, list, enable, or disable agents
-  session    Start, reuse ('ensure'), check, or close agent sessions
+  session    Start (reuses matching --external-ref), check status, or close
   backup     Backup, restore, doctor, migrate, or init local state
 
 Run 'bk help <command>' or 'bk <command> --help' for flags and examples.`;
@@ -30,7 +30,7 @@ const TOPICS: Record<string, string> = {
   Example: bk start --title "Fix auth" --goal "Handle expiry" --to S-1 -- bun test`,
 
   status: `bk status [--session ID]
-  Show active session state, assigned tasks, and unread inbox count (<=4 lines).
+  Show active session state, assigned task, and unread inbox count (<=4 lines).
   Example: bk status --session S-1`,
 
   next: `bk next [TASK] --session ID [--role ROLE]
@@ -38,8 +38,8 @@ const TOPICS: Record<string, string> = {
   Example: bk next --session S-1`,
 
   show: `bk show <ID> [--session ID] [--step KEY] [--lines N]
-  Inspect any BitDesk ID by prefix: T-* (task), P-* (project), PL-* (plan),
-  W-* (review summary), CR-* (check run), M-* (inbox message), or 64-hex sha256 (evidence).`,
+  Inspect any BitDesk ID by prefix: T-* (task), P-* (project), PL-* (plan, or review with --session),
+  W-* (work review summary), CR-* (check run), M-* (inbox message), or 64-hex sha256 (evidence).`,
 
   log: `bk log [TASK] [--session ID] [--limit N] [--cursor C]
   Show recent immutable events for a task (auto-picks if 1 active task for --session).
@@ -47,13 +47,13 @@ const TOPICS: Record<string, string> = {
 
   task: `bk task <subcommand>
   new --project ID --title TEXT --goal TEXT [--lane patch|feature]
-  list --project ID [--limit N] [--cursor C] | show ID
+  list --project ID [--limit N] [--cursor C]
   assign ID --to SESSION --role ROLE --if-version N
   claim ID --role ROLE --session ID | release ID --role ROLE --session ID
   revoke ID --role ROLE --if-version N --reason TEXT
   pause|resume|cancel ID --if-version N --reason TEXT
   depend (add|remove) ID --on DEP_ID [--kind verified|delivered] --if-version N
-  graph --project ID | heartbeat ID --session ID | next ID --session ID
+  graph --project ID | heartbeat ID --session ID
   deliver [ID] --kind handoff|merge|deploy --ref REF --note TEXT --if-version N [--key KEY]`,
 
   contract: `bk contract <subcommand>
@@ -68,7 +68,7 @@ const TOPICS: Record<string, string> = {
 
   plan: `bk plan <subcommand>
   step add [TASK] --key K --title T (--text D | --text-file F) [--reqs K1,K2] [--if-draft-version N] [--session ID]
-  step list [TASK] | show ID [--step KEY]
+  step list [TASK]
   submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]`,
 
   work: `bk work submit [TASK] --summary S --if-version N --session ID [--worktree PATH] [--key KEY]
@@ -76,27 +76,23 @@ const TOPICS: Record<string, string> = {
 
   check: `bk check <subcommand>
   run [TASK] (--check KEY | --all) [--session ID]
-  list [TASK] [--work ID] | show CR-... | recover [TASK]`,
-
-  evidence: `bk evidence show SHA256 [--lines N]
-  Read bounded redacted stdout/stderr from content-addressed object storage.`,
+  list [TASK] [--work ID] | recover [TASK]`,
 
   review: `bk review <subcommand>
-  show ID [--session ID]
   finding add ID --severity blocker|major|minor (--text D | --text-file F) [--req R] --session ID
   finding resolve --finding F-... --artifact ID --resolution fixed|wontfix (--text D | --text-file F)
   approve|reject ID --note N --if-version N --session ID [--key KEY]`,
 
   inbox: `bk inbox [--session ID] [--limit N] [--cursor C]
-  bk inbox show MESSAGE --session ID | bk inbox ack MESSAGE --session ID`,
+  bk inbox ack MESSAGE --session ID  (use 'bk show M-...' to read a message)`,
 
   message: `bk message send --to SESSION (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]`,
 
-  project: `bk project add PATH --name NAME | list [--limit N] [--cursor C] | show ID`,
+  project: `bk project add PATH --name NAME | list [--limit N] [--cursor C]`,
 
   agent: `bk agent register --name NAME --provider PROVIDER [--model MODEL] | list | enable ID | disable ID`,
 
-  session: `bk session start|ensure --agent ID [--adapter cli] [--external-ref REF] | status --session ID | close --session ID`,
+  session: `bk session start --agent ID [--adapter cli] [--external-ref REF] | status --session ID | close --session ID`,
 
   backup: `bk backup [--out DIR] | bk restore DIR [--force] | bk doctor | bk migrate | bk init [--home PATH]`,
 

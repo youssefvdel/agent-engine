@@ -31,13 +31,13 @@ TASK="$(getfield "$("$EXE" task new --project "$PROJECT" --title "Fix auth" --go
 ASSIGN="$("$EXE" task assign "$TASK" --to "$S1" --role builder --if-version 0)"
 [[ "$ASSIGN" == OK* ]]
 [[ "$("$EXE" task claim "$TASK" --role builder --session "$S1")" == OK* ]]
-[[ "$("$EXE" task next "$TASK" --session "$S1")" == TASK* ]]
+[[ "$("$EXE" next "$TASK" --session "$S1")" == TASK* ]]
 MESSAGE="$("$EXE" message send --to "$S2" --session "$S1" --task "$TASK" --text "Review request: completed implementation" --key "task-review-v1")"
 [[ "$MESSAGE" == *"status=queued"* ]]
 MSG_ID="$(getfield "$MESSAGE" message)"
 INBOX="$("$EXE" inbox --session "$S2")"
 [[ "$INBOX" == *"$MSG_ID"* && "$INBOX" == *"Review request"* ]]
-[[ "$("$EXE" inbox show "$MSG_ID" --session "$S2")" == *"Review request"* ]]
+[[ "$("$EXE" show "$MSG_ID" --session "$S2")" == *"Review request"* ]]
 [[ "$("$EXE" inbox ack "$MSG_ID" --session "$S2")" == *"status=acked"* ]]
 [[ "$("$EXE" inbox --session "$S2")" == "EMPTY inbox" ]]
 REPLAY="$("$EXE" message send --to "$S2" --session "$S1" --task "$TASK" --text "Review request: completed implementation" --key "task-review-v1")"
@@ -147,7 +147,7 @@ TASK_FEAT="$(getfield "$("$EXE" task new --project "$PROJECT" --title "Feature E
 [[ "$("$EXE" task claim "$TASK_FEAT" --role builder --session "$SB")" == OK* ]]
 [[ "$("$EXE" task assign "$TASK_FEAT" --to "$SJ" --role judge --if-version 7)" == OK* ]]
 [[ "$("$EXE" task claim "$TASK_FEAT" --role judge --session "$SJ")" == OK* ]]
-[[ "$("$EXE" task next "$TASK_FEAT" --session "$SE" | wc -l)" -le 4 ]]
+[[ "$("$EXE" next "$TASK_FEAT" --session "$SE" | wc -l)" -le 4 ]]
 [[ "$("$EXE" research add "$TASK_FEAT" --key R-1 --source README.md --text "Reviewed repo" --req REQ-1 --session "$SE")" == *"version=1"* ]]
 [[ "$("$EXE" research submit "$TASK_FEAT" --summary "Research done" --if-version 9 --if-draft-version 1 --session "$SE")" == *"stage=planning version=10"* ]]
 [[ "$("$EXE" plan step add "$TASK_FEAT" --key P-1 --title "Add feature.txt" --text "Create feature.txt and commit" --reqs REQ-1 --session "$SP")" == *"version=1"* ]]
@@ -160,7 +160,7 @@ WORK_F1="$(getfield "$("$EXE" work submit "$TASK_FEAT" --summary "Feature v1" --
 [[ "$("$EXE" check run "$TASK_FEAT" --all --session "$SB")" == *"stage=work_review"* ]]
 [[ "$("$EXE" review finding add "$WORK_F1" --severity major --text "Needs v2 content" --req REQ-1 --session "$SJ")" == OK* ]]
 [[ "$("$EXE" review reject "$WORK_F1" --note "Address major finding" --if-version 14 --session "$SJ")" == *"stage=building version=15"* ]]
-NEXT_BUILD="$("$EXE" task next "$TASK_FEAT" --session "$SB")"
+NEXT_BUILD="$("$EXE" next "$TASK_FEAT" --session "$SB")"
 [[ "$(printf '%s\n' "$NEXT_BUILD" | wc -l)" -le 4 ]]
 FINDING_ID="$(getfield "$NEXT_BUILD" findings)"
 printf 'v2\n' > "$TEMP/repo/feature.txt"
@@ -189,7 +189,7 @@ fi
 [[ ! -e "$RESTORE_HOME/bitdesk.sqlite-wal" && ! -e "$RESTORE_HOME/bitdesk.sqlite-shm" ]]
 DOC_RESTORED="$("$EXE" doctor --home "$RESTORE_HOME")"
 [[ "$DOC_RESTORED" == "$DOC_ORIG" ]]
-[[ "$("$EXE" task show "$TASK_FEAT" --home "$RESTORE_HOME")" == *"stage=delivered"* ]]
+[[ "$("$EXE" show "$TASK_FEAT" --home "$RESTORE_HOME")" == *"stage=delivered"* ]]
 echo "PASS backup, restore --force, and doctor verification"
 
 # Both 'bk' and 'bitdesk' binary names work + 'bk start' + 'bk next' auto-discovery.
@@ -199,7 +199,7 @@ BITDESK_EXE="$ROOT/dist/bitdesk"
 AUTO_HOME="$TEMP/auto-home"
 [[ "$("$BITDESK_EXE" init --home "$AUTO_HOME")" == OK* ]]
 AG_AUTO="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" agent register --name AutoB --provider cli)" agent)"
-S_AUTO="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" session ensure --agent "$AG_AUTO")" session)"
+S_AUTO="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" session start --agent "$AG_AUTO" --external-ref auto-tab)" session)"
 START_OK="$("$BITDESK_EXE" start --home "$AUTO_HOME" --path "$TEMP/repo" --title "Auto" --goal "One-shot" --to "$S_AUTO" -- true)"
 [[ "$START_OK" == *"stage=building version=3 assigned=$S_AUTO:builder"* ]]
 [[ "$("$BITDESK_EXE" --home "$AUTO_HOME" next --session "$S_AUTO")" == *"NEXT bk work submit"* ]]

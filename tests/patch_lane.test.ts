@@ -1020,7 +1020,7 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
 
   // task next in building <= 4 lines
   const nextBuild = dispatch(
-    ["task", "next", s.task.id, "--session", s.builderSession.id],
+    ["next", s.task.id, "--session", s.builderSession.id],
     f.home,
   );
   expect(nextBuild.split("\n").length).toBeLessThanOrEqual(4);
@@ -1051,7 +1051,7 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
   const listOut = dispatch(["check", "list", s.task.id], f.home);
   expect(listOut).toContain("CHECK ACC-1 mandatory=1 status=queued");
   const nextVerify = dispatch(
-    ["task", "next", s.task.id, "--session", s.builderSession.id],
+    ["next", s.task.id, "--session", s.builderSession.id],
     f.home,
   );
   expect(nextVerify.split("\n").length).toBeLessThanOrEqual(4);
@@ -1086,12 +1086,12 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
 
   // check show & review show <= 4 lines
   const runId = f.engine.checkList({ task: s.task.id })[0]!.latestRun!.id;
-  const checkShowOut = dispatch(["check", "show", runId], f.home);
+  const checkShowOut = dispatch(["show", runId], f.home);
   expect(checkShowOut.split("\n").length).toBeLessThanOrEqual(4);
   expect(checkShowOut).toContain("status=passed");
 
   const reviewShowOut = dispatch(
-    ["review", "show", workId, "--session", s.judgeSession.id],
+    ["show", workId, "--session", s.judgeSession.id],
     f.home,
   );
   expect(reviewShowOut.split("\n").length).toBeLessThanOrEqual(4);
