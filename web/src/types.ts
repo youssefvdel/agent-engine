@@ -1,8 +1,8 @@
 export interface ProjectOverview {
   id: string;
   name: string;
-  description: string;
-  default_branch: string;
+  status: string;
+  version: number;
   created_at: string;
   updated_at: string;
   repoPath: string | null;
@@ -16,7 +16,7 @@ export interface ProjectOverview {
 
 export interface AgentRow {
   id: string;
-  name: string;
+  display_name: string;
   provider: string;
   model: string | null;
   enabled: number;
@@ -29,18 +29,15 @@ export interface SessionRow {
   adapter: string;
   external_ref: string | null;
   status: string;
-  started_at: string;
-  ended_at: string | null;
+  created_at: string;
+  last_seen_at: string;
 }
 
 export interface EventRow {
   seq: number;
   task_id: string | null;
-  entity_type: string;
-  entity_id: string;
-  event_type: string;
-  actor_type: string;
-  actor_id: string;
+  actor_session_id: string;
+  type: string;
   payload_json: string;
   created_at: string;
 }
@@ -61,8 +58,12 @@ export interface TaskRow {
   stage: string;
   paused: number;
   version: number;
+  created_by_session_id: string;
   created_at: string;
   updated_at: string;
+  current_contract_id: string | null;
+  current_plan_id: string | null;
+  current_work_id: string | null;
 }
 
 export interface ScheduleWaveTask {
@@ -80,28 +81,32 @@ export interface ScheduleWave {
 export interface AssignmentRow {
   id: string;
   task_id: string;
-  role: string;
   session_id: string;
+  role: string;
   status: string;
-  lease_expires_at: string;
-  assigned_at: string;
+  lease_epoch: number;
+  lease_expires_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ProjectDetailResponse {
   project: {
     id: string;
     name: string;
-    description: string;
-    default_branch: string;
+    status: string;
+    version: number;
     created_at: string;
     updated_at: string;
   };
   binding: {
     id: string;
     project_id: string;
-    repo_root_path: string;
-    remote_url: string | null;
-    created_at: string;
+    machine_id: string;
+    absolute_path: string;
+    git_dir: string;
+    object_format: string;
+    verified_at: string;
   } | null;
   tasks: TaskRow[];
   waves: ScheduleWave[];
@@ -109,22 +114,23 @@ export interface ProjectDetailResponse {
 }
 
 export interface ContractSummary {
+  mode: "sealed" | "draft";
   contract: {
     id: string;
     task_id: string;
-    contract_version: number;
-    draft_version: number;
-    status: string;
-    research_waiver_reason: string | null;
-    sealed_at: string | null;
-    updated_at: string;
+    revision?: number;
+    draft_version?: number;
+    goal: string;
+    research_waived: number;
+    waiver_reason: string | null;
+    sealed_at?: string | null;
   };
-  requirements: Array<{
+  reqs: Array<{
     id: string;
     req_key: string;
     title: string;
-    description: string;
-    required: number;
+    detail: string;
+    mandatory: number;
   }>;
   checks: Array<{
     id: string;
@@ -133,7 +139,7 @@ export interface ContractSummary {
     argv_json: string;
     cwd_rel: string;
     timeout_sec: number;
-    requirement_keys_json: string;
+    mandatory: number;
   }>;
 }
 
@@ -142,9 +148,9 @@ export interface ArtifactRow {
   task_id: string;
   kind: string;
   summary: string;
-  body_json: string;
-  git_commit: string | null;
-  git_tree: string | null;
+  body_json?: string;
+  git_commit?: string | null;
+  git_tree?: string | null;
   created_by_session_id: string;
   created_at: string;
 }
@@ -158,7 +164,7 @@ export interface CheckRunRow {
   exit_code: number | null;
   duration_ms: number | null;
   evidence_sha256: string | null;
-  started_at: string;
+  created_at: string;
   finished_at: string | null;
 }
 
@@ -178,11 +184,11 @@ export interface FindingRow {
   severity: string;
   status: string;
   description: string;
-  requirement_key: string | null;
-  resolution: string | null;
-  resolution_note: string | null;
+  requirement_key?: string | null;
+  resolution?: string | null;
+  resolution_note?: string | null;
   created_at: string;
-  resolved_at: string | null;
+  resolved_at?: string | null;
 }
 
 export interface UnmetDependency {

@@ -1,22 +1,133 @@
 @import "tailwindcss";
 
+:root {
+  --bg-canvas: #0d1117;
+  --bg-inset: #010409;
+  --bg-subtle: #161b22;
+  --bg-emphasis: #21262d;
+  --border-default: #30363d;
+  --border-muted: #21262d;
+  --fg-default: #e6edf3;
+  --fg-muted: #848d97;
+  --fg-subtle: #6e7681;
+  --accent-fg: #58a6ff;
+  --accent-emphasis: #1f6feb;
+  --tab-underline: #f78166;
+  --open-fg: #3fb950;
+  --open-emphasis: #238636;
+  --done-fg: #a371f7;
+  --done-emphasis: #8957e5;
+  --warn-fg: #d29922;
+  --danger-fg: #f85149;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
 @layer base {
   html,
   body,
   #root {
-    height: 100%;
-    background-color: #09090b;
-    color: #f4f4f5;
+    min-height: 100%;
+    background-color: var(--bg-canvas);
+    color: var(--fg-default);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: rgba(31, 111, 235, 0.35);
+    color: var(--fg-default);
+  }
+
+  button,
+  a,
+  input,
+  select {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-fg);
+    outline-offset: 1px;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #27272a transparent;
+    scrollbar-color: #30363d transparent;
   }
 }
 
-.tabular-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+.font-mono-data {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .gh-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-emphasis);
+    color: var(--fg-default);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 20px;
+    padding: 4px 10px;
+    transition:
+      background-color 120ms ease-out,
+      border-color 120ms ease-out,
+      transform 100ms ease-out;
+    cursor: pointer;
+  }
+
+  .gh-btn:hover:not(:disabled) {
+    background-color: #30363d;
+    border-color: #8b949e;
+  }
+
+  .gh-btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .gh-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .gh-input {
+    border-radius: 6px;
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-canvas);
+    color: var(--fg-default);
+    font-size: 13px;
+    line-height: 20px;
+    padding: 5px 10px;
+    transition: border-color 120ms ease-out;
+  }
+
+  .gh-input::placeholder {
+    color: var(--fg-subtle);
+  }
+
+  .gh-input:focus {
+    border-color: var(--accent-fg);
+    outline: none;
+    box-shadow: 0 0 0 1px var(--accent-fg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gh-btn,
+  .gh-input {
+    transition: none;
+  }
 }
