@@ -1424,3 +1424,49 @@ test("task dependency DAG enforces serial/parallel waves, blocks cycles and cros
   });
   expect(claimed.status).toBe("active");
 });
+
+test("git/gh-style status, universal show, log, and per-command help work cleanly", () => {
+  const f = createFixture();
+  const team = setupTeam(f);
+  f.engine.assign({
+    task: team.task.id,
+    session: team.builderSession.id,
+    role: "builder",
+    expectedVersion: 0,
+  });
+  f.engine.claim({
+    task: team.task.id,
+    session: team.builderSession.id,
+    role: "builder",
+  });
+
+  // Progressive help: top-level, topic, and <group> --help / -h
+  expect(dispatch(["help"], f.home)).toContain("usage: bk <command>");
+  expect(dispatch(["help", "task"], f.home)).toContain("bk task <subcommand>");
+  expect(dispatch(["review", "--help"], f.home)).toContain(
+    "bk review <subcommand>",
+  );
+  expect(dispatch(["status", "-h"], f.home)).toContain(
+    "bk status [--session ID]",
+  );
+  errorCode(() => dispatch(["help", "nope"], f.home), "USAGE");
+
+  // bk status (<=4 lines)
+  const st = dispatch(["status", "--session", team.builderSession.id], f.home);
+  expect(st.split("\n").length).toBeLessThanOrEqual(4);
+  expect(st).toContain(`ACTIVE ${team.task.id} stage=draft role=builder`);
+  expect(st).toContain("INBOX 0 unread");
+
+  // bk show auto-routes T-* and P-*
+  expect(dispatch(["show", team.task.id], f.home)).toContain(
+    `TASK ${team.task.id}`,
+  );
+  expect(dispatch(["show", team.project.id], f.home)).toContain(
+    `PROJECT ${team.project.id}`,
+  );
+
+  // bk log auto-discovers active task
+  const logOut = dispatch(["log", "--session", team.builderSession.id], f.home);
+  expect(logOut).toContain("EVENT E-");
+  expect(logOut).toContain("assignment.claimed");
+});

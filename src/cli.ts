@@ -5,6 +5,7 @@ import {
   callerSession,
   chooseSubTask,
   chooseTask,
+  formatHelp,
   getFlag,
   parseCliArgs,
   sanitizeMultiline,
@@ -23,7 +24,22 @@ export { parseCliArgs } from "./cli_parser.ts";
 export function dispatch(args: string[], envHome?: string): string {
   const p = parseCliArgs(args);
   const [group, action] = p.words;
-  if (!group || group === "help" || group === "--help") return HELP.trimEnd();
+  if (!group || group === "help") {
+    if (action) {
+      const topic = formatHelp(action);
+      if (topic) return topic;
+      throw new BitDeskError(
+        "USAGE",
+        `Unknown help topic '${action}'; run 'bk help'`,
+        2,
+      );
+    }
+    return HELP.trimEnd();
+  }
+  if (p.bools.has("help")) {
+    const topic = formatHelp(group);
+    return topic ?? HELP.trimEnd();
+  }
   if (group === "version" && !action) {
     verifyFlags(p, [], 1);
     return `bk v0.0.1 schema=${SCHEMA_VERSION}`;
@@ -285,6 +301,140 @@ export function dispatch(args: string[], envHome?: string): string {
       }
       const r = engine.nextForCaller(targetTask, caller, p.flags.get("role"));
       return formatTaskNext(engine, r);
+    }
+
+    if (group === "status" && !action) {
+      verifyFlags(p, ["session"], 1);
+      const caller = callerSession(p.flags);
+      const session = engine.session(caller);
+      const active = engine.activeAssignmentsForSession(caller);
+      const unread = engine.inboxPage(caller, 20).items;
+      const lines = [
+        `SESSION ${session.id} agent=${session.agent_id} state=${session.status}`,
+      ];
+      if (active.length === 0) {
+        lines.push("ACTIVE none");
+      } else {
+        const first = active[0]!;
+        const t = engine.task(first.task_id);
+        const extra = active.length > 1 ? ` (+${active.length - 1} more)` : "";
+        lines.push(
+          `ACTIVE ${t.id} stage=${t.stage} role=${first.role} version=${t.version}${extra}`,
+        );
+      }
+      lines.push(`INBOX ${unread.length} unread`);
+      if (unread.length > 0) {
+        lines.push(`NEXT bk inbox --session ${caller}`);
+      } else if (active.length > 0) {
+        lines.push(`NEXT bk next ${active[0]!.task_id} --session ${caller}`);
+      }
+      return lines.join("\n");
+    }
+
+    if (group === "show") {
+      verifyFlags(p, ["session", "step", "lines"], 2);
+      const targetId = p.words[1]!;
+      if (targetId.startsWith("T-")) {
+        const r = engine.task(targetId);
+        return `TASK ${r.id} stage=${r.stage} lane=${r.lane} paused=${r.paused} version=${r.version} project=${r.project_id}\nGOAL ${preview(r.goal, 110)}`;
+      }
+      if (targetId.startsWith("P-")) {
+        const r = engine.project(targetId);
+        return `PROJECT ${r.id} state=${r.status} version=${r.version}\nNAME ${preview(r.name, 120)}`;
+      }
+      if (targetId.startsWith("PL-")) {
+        const stepKey = p.flags.get("step");
+        const r = engine.planShow({
+          id: targetId,
+          ...(stepKey === undefined ? {} : { stepKey }),
+        });
+        if (r.selectedStep) {
+          return [
+            `PLAN ${r.plan.id} rev=${r.plan.revision} task=${r.plan.task_id} step=${r.selectedStep.key} order=${r.selectedStep.order}`,
+            `TITLE ${preview(r.selectedStep.title, 120)}`,
+            `REQS ${r.selectedStep.reqKeys.join(",") || "-"}`,
+            `DETAIL ${preview(r.selectedStep.detail, 240)}`,
+          ].join("\n");
+        }
+        return [
+          `PLAN ${r.plan.id} rev=${r.plan.revision} task=${r.plan.task_id} contract=${r.plan.contract_id}`,
+          `STEPS ${r.steps.length} REQS ${r.coveredReqs.join(",") || "-"}`,
+          `SUMMARY ${preview(r.plan.summary, 140)}`,
+        ].join("\n");
+      }
+      if (targetId.startsWith("W-")) {
+        const sessionId = p.flags.get("session") ?? process.env.BITDESK_SESSION;
+        const r = engine.reviewShow({
+          artifactId: targetId,
+          ...(sessionId === undefined ? {} : { sessionId }),
+        });
+        return [
+          `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
+          `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
+          `OPEN_FINDINGS ${r.openFindings}`,
+          `SUMMARY ${preview(r.artifact.summary, 140)}`,
+        ].join("\n");
+      }
+      if (targetId.startsWith("CR-")) {
+        const { run, check } = engine.checkShow(targetId);
+        return [
+          `CHECK_RUN ${run.id} key=${check.check_key} status=${run.status} attempt=${run.attempt} exit=${run.exit_code ?? "-"} duration_ms=${run.duration_ms ?? "-"}`,
+          `TASK ${run.task_id} work=${run.work_artifact_id} snapshot=${run.snapshot_id} error=${run.error_code ?? "-"}`,
+          `OBJECTS stdout=${run.stdout_sha256 ? run.stdout_sha256.slice(0, 12) : "-"} stderr=${run.stderr_sha256 ? run.stderr_sha256.slice(0, 12) : "-"}`,
+          `SUMMARY ${preview(run.summary ?? "-", 140)}`,
+        ].join("\n");
+      }
+      if (targetId.startsWith("M-")) {
+        const r = engine.message(callerSession(p.flags), targetId);
+        return `MSG M-${r.id} from=${r.sender_session_id} task=${r.task_id ?? "-"}\nTEXT ${sanitizeMultiline(r.body)}`;
+      }
+      if (/^[0-9a-f]{64}$/.test(targetId)) {
+        const maxLines = p.flags.has("lines")
+          ? nonnegativeInteger(getFlag(p.flags, "lines"), "lines", 200)
+          : 40;
+        const res = engine.evidenceShow(targetId, maxLines);
+        const header = `OBJECT ${res.row.sha256.slice(0, 12)} bytes=${res.row.byte_size} truncated=${res.truncated ? 1 : 0}`;
+        return res.excerpt.length > 0
+          ? `${header}\n${sanitizeMultiline(res.excerpt)}`
+          : header;
+      }
+      throw new BitDeskError(
+        "INVALID_INPUT",
+        `Unrecognized ID prefix for 'bk show': ${targetId}`,
+        2,
+      );
+    }
+
+    if (group === "log") {
+      verifyFlags(p, ["task", "session", "limit", "cursor"], [1, 2]);
+      let targetTask = p.words[1] ?? p.flags.get("task");
+      if (targetTask === undefined) {
+        const caller = callerSession(p.flags);
+        const active = engine.activeAssignmentsForSession(caller);
+        if (active.length === 0) return "EMPTY events";
+        if (active.length > 1) {
+          throw new BitDeskError(
+            "USAGE",
+            "Multiple active tasks; pass task ID to 'bk log <TASK>'",
+            2,
+          );
+        }
+        targetTask = active[0]!.task_id;
+      }
+      const page = engine.timelinePage(
+        targetTask,
+        p.flags.has("limit")
+          ? nonnegativeInteger(getFlag(p.flags, "limit"), "limit", 20)
+          : 5,
+        p.flags.get("cursor"),
+      );
+      if (page.items.length === 0) return "EMPTY events";
+      const lines = page.items.map(
+        (r) =>
+          `EVENT E-${r.seq} ${r.type} by=${r.actor_session_id ?? "system"}`,
+      );
+      if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
+      return lines.join("\n");
     }
 
     if (group === "task") {
@@ -560,7 +710,7 @@ export async function dispatchAsync(
 ): Promise<string> {
   const p = parseCliArgs(args);
   const [group, action] = p.words;
-  if (group === "check" && action === "run") {
+  if (group === "check" && action === "run" && !p.bools.has("help")) {
     verifyFlags(p, ["task", "check", "all", "session"], [2, 3]);
     const hasCheck = p.flags.has("check");
     const hasAll = p.bools.has("all");

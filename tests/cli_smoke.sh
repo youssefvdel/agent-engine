@@ -209,4 +209,8 @@ T_DEP="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" start --path "$TEMP/repo
 [[ "$("$BITDESK_EXE" --home "$AUTO_HOME" task depend add "$T_DEP" --on "$TASK_AUTO" --if-version 1)" == *"OK dep=$T_DEP->$TASK_AUTO"* ]]
 GRAPH_OUT="$("$BITDESK_EXE" --home "$AUTO_HOME" task graph --project "$PROJ_AUTO")"
 [[ "$GRAPH_OUT" == *"WAVE 1 [parallel] $TASK_AUTO"* && "$GRAPH_OUT" == *"WAVE 2 [serial] $T_DEP blocked"* ]]
-echo "PASS bitdesk alias, bk start, session ensure, bk next, and task graph"
+[[ "$("$BITDESK_EXE" help task)" == *"bk task <subcommand>"* ]]
+[[ "$("$BITDESK_EXE" --home "$AUTO_HOME" status --session "$S_AUTO")" == *"ACTIVE $TASK_AUTO"* ]]
+[[ "$("$BITDESK_EXE" --home "$AUTO_HOME" show "$TASK_AUTO")" == *"TASK $TASK_AUTO"* ]]
+[[ "$("$BITDESK_EXE" --home "$AUTO_HOME" log --session "$S_AUTO")" == *"EVENT E-"* ]]
+echo "PASS bitdesk alias, bk start, session ensure, bk next, task graph, and git-style status/show/log/help"

@@ -1,59 +1,6 @@
 import { BitDeskError } from "./errors.ts";
 
-export const HELP = `bk (bitdesk) v0.0.1 — compact CLI-first agent collaboration
-  bk init [--home PATH]
-  bk migrate [--home PATH]
-  bk start [--path DIR] --title TEXT --goal TEXT [--lane patch|feature] [--to SESSION] [--role ROLE] -- ARGV...
-  bk next [TASK] --session ID [--role ROLE]
-  bk backup [--out DIR] | restore DIR [--force]
-  bk doctor | version
-  bk project add PATH --name NAME
-  bk project list [--limit N] [--cursor C] | project show ID
-  bk agent register --name NAME --provider PROVIDER [--model MODEL]
-  bk agent list [--limit N] [--cursor C] | agent enable ID | agent disable ID
-  bk session start --agent ID [--adapter cli] [--external-ref REF]
-  bk session ensure --agent ID [--adapter cli] [--external-ref REF]
-  bk session status --session ID | session close --session ID [--reason TEXT]
-  bk task new --project ID --title TEXT --goal TEXT [--lane patch|feature]
-  bk task list --project ID [--limit N] [--cursor C] | task show ID
-  bk task depend (add|remove) TASK --on DEP_TASK [--kind verified|delivered] --if-version N
-  bk task graph --project ID
-  bk task assign ID --to SESSION --role ROLE --if-version N
-  bk task revoke ID --role ROLE --if-version N --reason TEXT
-  bk task pause ID --if-version N --reason TEXT | task resume ID --if-version N --reason TEXT
-  bk task cancel ID --if-version N --reason TEXT
-  bk task deliver [ID] --kind handoff|merge|deploy --ref REF --note TEXT --if-version N [--key KEY]
-  bk task claim ID --role ROLE --session ID
-  bk task release ID --role ROLE --session ID
-  bk task heartbeat ID --session ID [--role ROLE]
-  bk task next ID --session ID [--role ROLE]
-  bk task timeline ID [--limit N] [--cursor C]
-  bk contract start ID [--revise --if-version N] [--session ID] [--waive-research REASON]
-  bk contract show ID
-  bk contract req add ID --key K --title T (--text D | --text-file F) [--optional] [--if-draft-version N] [--session ID]
-  bk contract req remove ID --key K [--if-draft-version N] [--session ID]
-  bk contract check add ID --key K --title T --reqs K1,K2 [--cwd REL] [--timeout SEC] [--optional] [--if-draft-version N] [--session ID] -- ARGV...
-  bk contract check remove ID --key K [--if-draft-version N] [--session ID]
-  bk contract seal ID --if-draft-version N --if-version M [--session ID]
-  bk research add [TASK] --key K --source S (--text D | --text-file F) [--req R] [--if-draft-version N] [--session ID]
-  bk research submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]
-  bk plan step add [TASK] --key K --title T (--text D | --text-file F) [--reqs K1,K2] [--if-draft-version N] [--session ID]
-  bk plan step list [TASK] | plan show ID [--step KEY]
-  bk plan submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]
-  bk work submit [TASK] --summary S --if-version N --session ID [--worktree PATH] [--key KEY]
-  bk check list [TASK] [--work ID] | check show CR-... | check recover [TASK]
-  bk check run [TASK] (--check KEY | --all) [--session ID]
-  bk evidence show SHA256 [--lines N]
-  bk review show ID [--session ID]
-  bk review finding add ID --severity S (--text D | --text-file F) [--req R] --session ID
-  bk review finding resolve --finding F-... --artifact ID --resolution R (--text D | --text-file F) [--session ID]
-  bk review approve ID --note N --if-version N --session ID [--key KEY]
-  bk review reject ID --note N --if-version N --session ID [--key KEY]
-  bk message send --to SESSION (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]
-  bk inbox --session ID [--limit N] [--cursor C]
-  bk inbox show MESSAGE --session ID
-  bk inbox ack MESSAGE --session ID
-Default output is short plain text. No JSON or long logs.`;
+export { TOP_HELP as HELP, formatHelp } from "./cli_help.ts";
 
 const ALLOWED = new Set([
   "home",
@@ -103,7 +50,7 @@ const ALLOWED = new Set([
   "on",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["optional", "all", "revise", "force"]);
+const BOOLEAN_FLAGS = new Set(["optional", "all", "revise", "force", "help"]);
 
 export type Parsed = {
   words: string[];
@@ -134,6 +81,10 @@ export function parseCliArgs(argv: string[]): Parsed {
     if (arg === "--") {
       passthrough.push(...argv.slice(i + 1));
       break;
+    }
+    if (arg === "-h") {
+      bools.add("help");
+      continue;
     }
     if (!arg.startsWith("--")) {
       words.push(arg);
