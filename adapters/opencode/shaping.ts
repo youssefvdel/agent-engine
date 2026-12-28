@@ -10,7 +10,7 @@ import {
 import { join } from "node:path";
 
 export const DEFAULT_MAX_CHARS = 12_000;
-export const DEFAULT_SPILL_DIR = "/tmp/meldrail-opencode";
+export const DEFAULT_SPILL_DIR = "/tmp/bitdesk-opencode";
 
 export interface SpillFileResult {
   path: string;
@@ -130,8 +130,8 @@ export function redactSecrets(input: string): string {
 }
 
 export function defaultSpillDir(): string {
-  const meldrailHome = process.env.MELDRAIL_HOME?.trim();
-  if (meldrailHome) return join(meldrailHome, "tmp-spills");
+  const bitdeskHome = process.env.BITDESK_HOME?.trim();
+  if (bitdeskHome) return join(bitdeskHome, "tmp-spills");
   return DEFAULT_SPILL_DIR;
 }
 

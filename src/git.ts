@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { digest, ensureSecureDir } from "./db.ts";
-import { MeldrailError } from "./errors.ts";
+import { BitDeskError } from "./errors.ts";
 import type { RepositoryBindingRow } from "./model.ts";
 import { nonempty, relativeCwd } from "./validation.ts";
 
@@ -15,7 +15,7 @@ export function gitRaw(path: string, ...args: string[]): string {
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "GIT_ERROR",
       "Git command failed; verify repository and permissions",
       8,
@@ -36,9 +36,9 @@ export function safeRealpath(target: string, label: string): string {
         ? String((error as { code?: unknown }).code)
         : "";
     if (code === "ENOENT" || code === "ENOTDIR") {
-      throw new MeldrailError("NOT_FOUND", `${label} does not exist`, 3);
+      throw new BitDeskError("NOT_FOUND", `${label} does not exist`, 3);
     }
-    throw new MeldrailError(
+    throw new BitDeskError(
       "GIT_ERROR",
       `${label} is not accessible; verify permissions`,
       8,
@@ -60,7 +60,7 @@ export function checkedRepository(inputPath: string): {
     "Git repository root",
   );
   if (toplevel !== path) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "INVALID_INPUT",
       "Use the Git repository root, not a subdirectory",
       2,
@@ -72,7 +72,7 @@ export function checkedRepository(inputPath: string): {
   );
   const format = git(path, "rev-parse", "--show-object-format");
   if (format !== "sha1" && format !== "sha256") {
-    throw new MeldrailError("GIT_ERROR", "Unsupported Git object format", 8);
+    throw new BitDeskError("GIT_ERROR", "Unsupported Git object format", 8);
   }
   return { path, gitDir: commonDir, format };
 }
@@ -93,14 +93,14 @@ export function captureGitSnapshot(input: {
   const target = input.worktreePath ?? input.binding.absolute_path;
   const repo = checkedRepository(target);
   if (repo.gitDir !== input.binding.git_dir) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "INVALID_INPUT",
       "Worktree does not belong to the registered project repository",
       2,
     );
   }
   if (repo.format !== input.binding.object_format) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "GIT_ERROR",
       "Repository object format does not match binding",
       8,
@@ -121,7 +121,7 @@ export function captureGitSnapshot(input: {
       .trim()
       .toLowerCase();
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "INVALID_INPUT",
       "Repository has an unborn HEAD; commit initial changes before submitting work",
       2,
@@ -130,12 +130,12 @@ export function captureGitSnapshot(input: {
 
   const expectedLen = repo.format === "sha256" ? 64 : 40;
   if (commitOid.length !== expectedLen || !/^[0-9a-f]+$/.test(commitOid)) {
-    throw new MeldrailError("GIT_ERROR", "Invalid HEAD commit OID", 8);
+    throw new BitDeskError("GIT_ERROR", "Invalid HEAD commit OID", 8);
   }
 
   const statusRaw = gitRaw(repo.path, "status", "--porcelain=v1", "-z");
   if (statusRaw.length > 0) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "INVALID_INPUT",
       "Git working tree is dirty; commit or remove uncommitted/untracked changes",
       2,
@@ -149,7 +149,7 @@ export function captureGitSnapshot(input: {
     "HEAD^{tree}",
   ).toLowerCase();
   if (treeOid.length !== expectedLen || !/^[0-9a-f]+$/.test(treeOid)) {
-    throw new MeldrailError("GIT_ERROR", "Invalid HEAD tree OID", 8);
+    throw new BitDeskError("GIT_ERROR", "Invalid HEAD tree OID", 8);
   }
 
   let sourceRef: string | null = null;
@@ -192,7 +192,7 @@ export function headCommitOid(repoPath: string): string {
       .trim()
       .toLowerCase();
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "GIT_ERROR",
       "Failed to read repository HEAD commit",
       8,
@@ -249,7 +249,7 @@ export function createDetachedWorktree(
       },
     );
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Failed to create detached check worktree at ${commitOid.slice(0, 12)}`,
       8,
@@ -266,7 +266,7 @@ export function assertContainedCwd(
   const candidate = resolve(rootReal, rel);
   const targetReal = safeRealpath(candidate, "Check working directory");
   if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep)) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "INVALID_INPUT",
       `Check cwd '${rel}' escapes detached worktree`,
       2,
@@ -276,14 +276,14 @@ export function assertContainedCwd(
   try {
     st = statSync(targetReal);
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "NOT_FOUND",
       `Check working directory does not exist: ${rel}`,
       3,
     );
   }
   if (!st.isDirectory()) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "INVALID_INPUT",
       `Check cwd '${rel}' is not a directory`,
       2,

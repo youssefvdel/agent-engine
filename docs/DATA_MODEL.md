@@ -1,4 +1,4 @@
-# Meldrail target relational model (design, not deployed)
+# BitDesk target relational model (design, not deployed)
 
 **Date:** 2026-12-28. Full SQLite DDL: `../db/schema-target.sql`. **29 application tables**, with SQLite-owned `sqlite_sequence` as an additional internal table. All times in UTC ISO-8601 text, all generated public IDs opaque prefixed strings, all hashes lowercase hexadecimal SHA-256 unless Git OIDs. Rows in immutable tables must be append-only; current pointers are maintained on `tasks`.
 

@@ -1,10 +1,10 @@
 # Implementation handoff — resume here
-Date: 2026-12-28. Project: `~/Projects/agent-engine` (`Y:\Projects\agent-engine`). Provisional name **Meldrail** (`bit` rejected due to `bit.dev` collision; collision-checked 3–4 letter shortlist in `docs/CLI_NAMING.md`; no rename applied pending user approval).
+Date: 2026-12-28. Project: `~/Projects/agent-engine` (`Y:\Projects\agent-engine`). Provisional name **BitDesk** (`bit` rejected due to `bit.dev` collision; collision-checked 3–4 letter shortlist in `docs/CLI_NAMING.md`; no rename applied pending user approval).
 
 ## Verified checkpoints
 - **Baseline (`5585a59`):** Private GitHub repo `https://github.com/youssefvdel/agent-engine`, v0.1 CLI kernel.
 - **Step 1 — Foundation hardening (`eaf4015`):**
-  - Sequential migration runner (`MIGRATIONS[]`), checksum check, `VACUUM INTO` backup before DDL, `meldrail migrate`.
+  - Sequential migration runner (`MIGRATIONS[]`), checksum check, `VACUUM INTO` backup before DDL, `bk migrate`.
   - Monotonic `lease_epoch`, single live role per `(task_id, session_id)`, lifecycle commands, keyset cursor pagination, replay-before-auth `send()`, persisted `machine-id`, canonical `--git-common-dir`.
 - **Step 2 — Contract slice (`4d1529b`, Migration 2):**
   - `tasks.lane` (`patch` | `feature`), `tasks.paused`, `task pause/resume`, typed `contract_drafts`, immutable `contracts` / `requirements` / `acceptance_checks` / `check_requirements`, `contract start/req/check/seal/show`, `--revise`, `task next` contract guidance.
@@ -15,7 +15,7 @@ Date: 2026-12-28. Project: `~/Projects/agent-engine` (`Y:\Projects\agent-engine`
 - **Step 4 — Feature lane (`src/feature_workflow.ts`):**
   - `research add/submit`, `plan step add/list/submit/show`, mandatory requirement coverage enforcement, plan/work rejection & finding resolution repair loops, contract revision invalidation.
 - **Step 5 — OpenCode v2.6.7 adapter (`adapters/opencode/index.ts`, `adapters/opencode/shaping.ts`):**
-  - Live V2 plugin (`default export { id, setup() }`) registering 7 `meldrail_*` tools + `execute.after` CR collapse/secret redaction/1+2 third spill shaping + read-only tool/cached-prefix guards.
+  - Live V2 plugin (`default export { id, setup() }`) registering 7 `bk_*` tools + `execute.after` CR collapse/secret redaction/1+2 third spill shaping + read-only tool/cached-prefix guards.
   - Verified against isolated `opencode serve` v2.6.7 without touching `~/.config/opencode`.
 - **Step 6 — Benchmark, naming shortlist, & doc sync:**
   - `scripts/benchmark.ts` + `docs/BENCHMARK.md`: measured 98.3% (patch) / 96.5% (feature) payload byte reduction vs baseline 7-YAML set (`112,523 B`), 21–29 ms warm CLI median latency, `task next` <=4 lines / <=335 B, and 8/8 (100%) adversarial defect gates blocked.

@@ -13,7 +13,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import pluginDefault, {
-  setupMeldrailPlugin,
+  setupBitDeskPlugin,
   type CliExecOptions,
   type CliExecResult,
   type Disposable,
@@ -51,7 +51,7 @@ afterEach(() => {
 });
 
 test("shaping collapses CR, redacts secrets before spill/truncation, and applies 1/3+2/3 truncation", () => {
-  const spillDir = join(makeTempDir("meldrail-oc-spill-"), "spills");
+  const spillDir = join(makeTempDir("bitdesk-oc-spill-"), "spills");
   expect(collapseCarriageReturns("0%\r50%\r100% done\r\nnext\rfinal")).toBe(
     "100% done\nfinal",
   );
@@ -131,8 +131,8 @@ test("shaping collapses CR, redacts secrets before spill/truncation, and applies
   );
 });
 
-test("mock V2 host registers meldrail_* tools, shapes execute.after, guards tool/prefix messages, and disposes cleanly", async () => {
-  const spillDir = join(makeTempDir("meldrail-oc-mock-"), "spills");
+test("mock V2 host registers bk_* tools, shapes execute.after, guards tool/prefix messages, and disposes cleanly", async () => {
+  const spillDir = join(makeTempDir("bitdesk-oc-mock-"), "spills");
   const registeredTools: ToolDefinition[] = [];
   const toolHooks = new Map<string, (event: ToolAfterEvent) => unknown>();
   const sessionHooks = new Map<string, (event: unknown) => unknown>();
@@ -187,27 +187,25 @@ test("mock V2 host registers meldrail_* tools, shapes execute.after, guards tool
     });
   };
 
-  expect(pluginDefault.id).toBe("meldrail");
-  const dispose = await setupMeldrailPlugin(mockHost, {
+  expect(pluginDefault.id).toBe("bitdesk");
+  const dispose = await setupBitDeskPlugin(mockHost, {
     runner: mockRunner,
     shapeOptions: { maxChars: 300, spillDir },
   });
 
   expect(registeredTools.map((t) => t.name)).toEqual([
-    "meldrail_next",
-    "meldrail_inbox",
-    "meldrail_inbox_ack",
-    "meldrail_message_send",
-    "meldrail_work_submit",
-    "meldrail_check_run",
-    "meldrail_review_show",
+    "bk_next",
+    "bk_inbox",
+    "bk_inbox_ack",
+    "bk_message_send",
+    "bk_work_submit",
+    "bk_check_run",
+    "bk_review_show",
   ]);
 
   // Verify shell metacharacters are passed verbatim in argv (never shell-interpolated)
-  const sendTool = registeredTools.find(
-    (t) => t.name === "meldrail_message_send",
-  )!;
-  const markerFile = join(makeTempDir("meldrail-no-shell-"), "pwned");
+  const sendTool = registeredTools.find((t) => t.name === "bk_message_send")!;
+  const markerFile = join(makeTempDir("bitdesk-no-shell-"), "pwned");
   const payload = `hi $(touch ${markerFile}) ; echo PWNED | cat`;
   const sendOut = await sendTool.execute(
     { to: "S-2", text: payload, session: "S-1", task: "T-1" },
@@ -232,13 +230,11 @@ test("mock V2 host registers meldrail_* tools, shapes execute.after, guards tool
   expect(
     (await sendTool.execute({ to: "S-2", text: "x", extra: 1 }, {})).content,
   ).toContain("ERR USAGE unexpected field extra");
-  const nextTool = registeredTools.find((t) => t.name === "meldrail_next")!;
+  const nextTool = registeredTools.find((t) => t.name === "bk_next")!;
   expect(
     (await nextTool.execute({ task: "--evil", session: "S-1" }, {})).content,
   ).toContain("ERR INVALID_INPUT task cannot start with '-'");
-  const checkTool = registeredTools.find(
-    (t) => t.name === "meldrail_check_run",
-  )!;
+  const checkTool = registeredTools.find((t) => t.name === "bk_check_run")!;
   expect(
     (await checkTool.execute({ task: "T-1", check: "C-1", all: true }, {}))
       .content,
@@ -336,7 +332,7 @@ test("mock V2 host registers meldrail_* tools, shapes execute.after, guards tool
 
   // Also check fallback tool.register host compatibility
   const fallbackRegistered: string[] = [];
-  const fallbackDispose = await setupMeldrailPlugin(
+  const fallbackDispose = await setupBitDeskPlugin(
     {
       tool: {
         register: (tool): Promise<Disposable> => {
@@ -356,8 +352,8 @@ test("mock V2 host registers meldrail_* tools, shapes execute.after, guards tool
   expect(fallbackRegistered.length).toBe(14);
 });
 
-test("meldrail_* tools execute real Meldrail CLI end-to-end without shell interpolation", async () => {
-  const root = makeTempDir("meldrail-oc-e2e-");
+test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation", async () => {
+  const root = makeTempDir("bitdesk-oc-e2e-");
   const home = join(root, "home");
   const repo = join(root, "repo");
   mkdirSync(repo, { recursive: true });
@@ -509,7 +505,7 @@ test("meldrail_* tools execute real Meldrail CLI end-to-end without shell interp
   execFileSync("git", ["-C", repo, "commit", "-qm", "add fix"]);
 
   const tools = new Map<string, ToolDefinition>();
-  const dispose = await setupMeldrailPlugin(
+  const dispose = await setupBitDeskPlugin(
     {
       location: { directory: repo },
       tool: {
@@ -528,11 +524,11 @@ test("meldrail_* tools execute real Meldrail CLI end-to-end without shell interp
 
   try {
     const nextRes = await tools
-      .get("meldrail_next")!
+      .get("bk_next")!
       .execute({ task: taskId, session: builderSess }, {});
     expect(nextRes.content).toContain(`TASK ${taskId} stage=building`);
 
-    const sendRes = await tools.get("meldrail_message_send")!.execute(
+    const sendRes = await tools.get("bk_message_send")!.execute(
       {
         to: judgeSess,
         text: "Submitting $(should_not_run) clean fix",
@@ -545,17 +541,17 @@ test("meldrail_* tools execute real Meldrail CLI end-to-end without shell interp
     const msgId = /message=(M-\d+)/.exec(sendRes.content)![1]!;
 
     const inboxRes = await tools
-      .get("meldrail_inbox")!
+      .get("bk_inbox")!
       .execute({ session: judgeSess }, {});
     expect(inboxRes.content).toContain(msgId);
     expect(inboxRes.content).toContain("$(should_not_run)");
 
     const ackRes = await tools
-      .get("meldrail_inbox_ack")!
+      .get("bk_inbox_ack")!
       .execute({ message: msgId, session: judgeSess }, {});
     expect(ackRes.content).toBe(`OK message=${msgId} status=acked`);
 
-    const submitRes = await tools.get("meldrail_work_submit")!.execute(
+    const submitRes = await tools.get("bk_work_submit")!.execute(
       {
         task: taskId,
         summary: "Added fix.txt `not_shell`",
@@ -568,12 +564,12 @@ test("meldrail_* tools execute real Meldrail CLI end-to-end without shell interp
     const workId = /work=(\S+)/.exec(submitRes.content)![1]!;
 
     const checkRes = await tools
-      .get("meldrail_check_run")!
+      .get("bk_check_run")!
       .execute({ task: taskId, all: true, session: builderSess }, {});
     expect(checkRes.content).toContain("passed=1 failed=0 stage=work_review");
 
     const reviewRes = await tools
-      .get("meldrail_review_show")!
+      .get("bk_review_show")!
       .execute({ artifactId: workId, session: judgeSess }, {});
     expect(reviewRes.content).toContain(`ARTIFACT ${workId} kind=work`);
     expect(reviewRes.content).toContain("checks=1/1");
@@ -595,14 +591,14 @@ test("isolated OpenCode v2.6.7 loads adapters/opencode/index.ts without touching
     ? readdirSync(realConfigDir).sort()
     : null;
 
-  const isoRoot = makeTempDir("meldrail-oc-v267-");
+  const isoRoot = makeTempDir("bitdesk-oc-v267-");
   const isoHome = join(isoRoot, "home");
   const xdgConfig = join(isoRoot, "xdg_config");
   const xdgData = join(isoRoot, "xdg_data");
   const xdgState = join(isoRoot, "xdg_state");
   const xdgCache = join(isoRoot, "xdg_cache");
   const workDir = join(isoRoot, "work");
-  const meldrailHome = join(isoRoot, "meldrail_home");
+  const bitdeskHome = join(isoRoot, "bk_home");
   mkdirSync(isoHome, { recursive: true });
   mkdirSync(join(xdgConfig, "opencode"), { recursive: true });
   mkdirSync(xdgData, { recursive: true });
@@ -646,8 +642,8 @@ test("isolated OpenCode v2.6.7 loads adapters/opencode/index.ts without touching
         XDG_DATA_HOME: xdgData,
         XDG_STATE_HOME: xdgState,
         XDG_CACHE_HOME: xdgCache,
-        MELDRAIL_HOME: meldrailHome,
-        MELDRAIL_BUN_BIN: process.execPath,
+        BITDESK_HOME: bitdeskHome,
+        BITDESK_BUN_BIN: process.execPath,
         PATH: `${bunDir}:${process.env.PATH ?? ""}`,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -699,7 +695,7 @@ test("isolated OpenCode v2.6.7 loads adapters/opencode/index.ts without touching
     expect(logs).not.toContain("configured plugin path must be a directory");
     expect(logs).not.toContain("level=ERROR");
     expect(logs).not.toContain(
-      "[meldrail] host tool.transform/register unavailable",
+      "[bitdesk] host tool.transform/register unavailable",
     );
   } finally {
     child.kill("SIGTERM");

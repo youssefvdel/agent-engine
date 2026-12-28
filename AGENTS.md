@@ -1,7 +1,7 @@
-# Meldrail — repository engineering instructions
+# BitDesk — repository engineering instructions
 
 The project is CLI-first **TypeScript + Bun 1.5**, not an OpenCode-specific plugin.
-The name Meldrail is provisional. Build no dashboard or daemon until the CLI core passes its quality gates.
+The name BitDesk is provisional. Build no dashboard or daemon until the CLI core passes its quality gates.
 
 ## Sources of truth
 - `README.md` declares actual implemented features.

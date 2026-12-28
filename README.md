@@ -1,4 +1,4 @@
-# Meldrail (provisional name)
+# BitDesk (provisional name)
 
 A **CLI-first** coordination kernel for AI engineering agents. TypeScript + Bun 1.5 + local SQLite (schema v3).
 
@@ -13,7 +13,7 @@ A **CLI-first** coordination kernel for AI engineering agents. TypeScript + Bun 
   - Clean-Git commit/tree `snapshots`, `work submit`, and detached clean-worktree check execution (`check run --all|--check`, argv-only, stripped env allowlist, PGID timeout kill, secret redaction, content-addressed `objects/`, `evidence show`, `check recover`).
   - Independent `agent_id` reviews (`review show`, `review finding add`, `review finding resolve`, `review approve`, `review reject`) enforced by both domain logic and SQLite triggers (blocking self-review across sessions, stale Git snapshots, and unresolved findings).
   - Explicit operator delivery (`task deliver --kind handoff|merge|deploy`) requiring `verified` stage, plus `backup` (`VACUUM INTO` + object manifest), `restore --force`, and `doctor`.
-- **OpenCode V2 adapter (`adapters/opencode/`):** `default export { id, setup() }` plugin registering `meldrail_next`, `meldrail_inbox`, `meldrail_inbox_ack`, `meldrail_message_send`, `meldrail_work_submit`, `meldrail_check_run`, and `meldrail_review_show`, with `execute.after` CR collapse, secret redaction, and `1/3 + 2/3` head/tail spill shaping. Verified against isolated OpenCode v2.6.7 without touching `~/.config/opencode`.
+- **OpenCode V2 adapter (`adapters/opencode/`):** `default export { id, setup() }` plugin registering `bk_next`, `bk_inbox`, `bk_inbox_ack`, `bk_message_send`, `bk_work_submit`, `bk_check_run`, and `bk_review_show`, with `execute.after` CR collapse, secret redaction, and `1/3 + 2/3` head/tail spill shaping. Verified against isolated OpenCode v2.6.7 without touching `~/.config/opencode`.
 - **Benchmark & naming shortlist:** Reproducible CLI vs baseline YAML benchmark ([`scripts/benchmark.ts`](scripts/benchmark.ts), [`docs/BENCHMARK.md`](docs/BENCHMARK.md)) and collision-checked 3–4 letter CLI naming shortlist ([`docs/CLI_NAMING.md`](docs/CLI_NAMING.md)).
 
 ### Deferred (not implemented)
@@ -33,38 +33,38 @@ Instead of writing large YAML handoff documents (`~112 KB` / `~28k` tokens for o
 
 # Compile to a standalone CLI, requiring no Bun installation at runtime:
 ~/.bun/bin/bun run build
-./dist/meldrail version
+./dist/bk version
 ```
 
 ## Example two-agent patch & feature flow
 
 ```sh
-meldrail init
-meldrail project add . --name "My application"
+bk init
+bk project add . --name "My application"
 
-meldrail agent register --name "OpenCode builder" --provider opencode --model weak-model
-meldrail agent register --name "External judge" --provider external --model strong-model
-meldrail session start --agent A-<builder-id>
-meldrail session start --agent A-<judge-id>
+bk agent register --name "OpenCode builder" --provider opencode --model weak-model
+bk agent register --name "External judge" --provider external --model strong-model
+bk session start --agent A-<builder-id>
+bk session start --agent A-<judge-id>
 
-meldrail task new --project P-<project-id> --title "Fix authentication" --goal "Handle expired credentials" --lane patch
-meldrail contract start T-<task-id>
-meldrail contract req add T-<task-id> --key REQ-1 --title "Handle expiry" --text "Reject expired tokens" --if-draft-version 0
-meldrail contract check add T-<task-id> --key ACC-1 --title "Auth tests" --reqs REQ-1 --if-draft-version 1 -- bun test tests/auth.test.ts
-meldrail contract seal T-<task-id> --if-draft-version 2 --if-version 0
+bk task new --project P-<project-id> --title "Fix authentication" --goal "Handle expired credentials" --lane patch
+bk contract start T-<task-id>
+bk contract req add T-<task-id> --key REQ-1 --title "Handle expiry" --text "Reject expired tokens" --if-draft-version 0
+bk contract check add T-<task-id> --key ACC-1 --title "Auth tests" --reqs REQ-1 --if-draft-version 1 -- bun test tests/auth.test.ts
+bk contract seal T-<task-id> --if-draft-version 2 --if-version 0
 
-meldrail task assign T-<task-id> --to S-<builder-session> --role builder --if-version 1
-meldrail task claim T-<task-id> --role builder --session S-<builder-session>
-meldrail task assign T-<task-id> --to S-<judge-session> --role judge --if-version 3
-meldrail task claim T-<task-id> --role judge --session S-<judge-session>
+bk task assign T-<task-id> --to S-<builder-session> --role builder --if-version 1
+bk task claim T-<task-id> --role builder --session S-<builder-session>
+bk task assign T-<task-id> --to S-<judge-session> --role judge --if-version 3
+bk task claim T-<task-id> --role judge --session S-<judge-session>
 
 # Builder commits clean Git changes, submits work, and runs checks in a detached worktree:
-meldrail work submit T-<task-id> --summary "Reject expired tokens" --if-version 5 --session S-<builder-session>
-meldrail check run T-<task-id> --all --session S-<builder-session>
+bk work submit T-<task-id> --summary "Reject expired tokens" --if-version 5 --session S-<builder-session>
+bk check run T-<task-id> --all --session S-<builder-session>
 
 # Independent judge (distinct agent_id) approves, and operator delivers:
-meldrail review approve W-<work-id> --note "Verified checks and diff" --if-version 7 --session S-<judge-session>
-meldrail task deliver T-<task-id> --kind handoff --ref main --note "Shipped" --if-version 8
+bk review approve W-<work-id> --note "Verified checks and diff" --if-version 7 --session S-<judge-session>
+bk task deliver T-<task-id> --kind handoff --ref main --note "Shipped" --if-version 8
 ```
 
 ### Compact protocol
@@ -83,9 +83,9 @@ A normal success mutation returns one line. An error returns a stable `ERR <CODE
 ## Runtime/storage
 
 Local Linux server:
-- Default DB `~/.local/state/meldrail/meldrail.sqlite` (SQLite WAL).
-- Default evidence/backup root `~/.local/state/meldrail/` (`objects/sha256/`, `backups/`, `worktrees/`).
-- Override for tests via `MELDRAIL_HOME=/path/to/private-dir` or `--home`.
+- Default DB `~/.local/state/bitdesk/bitdesk.sqlite` (SQLite WAL).
+- Default evidence/backup root `~/.local/state/bitdesk/` (`objects/sha256/`, `backups/`, `worktrees/`).
+- Override for tests via `BITDESK_HOME=/path/to/private-dir` or `--home`.
 - Source repositories stay at their existing Git roots. Registering a project does not modify its repository; `check run` executes in a temporary detached Git worktree.
 - Windows clients can run commands over SSH. **Never** open this WAL database directly through the SMB/Y: network drive.
 

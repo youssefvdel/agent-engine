@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { allowlistedEnv, hashAllowlistedEnv } from "./checks.ts";
 import { OPERATOR_SESSION, digest, makeId, utc, type Store } from "./db.ts";
-import { MeldrailError, ensure } from "./errors.ts";
+import { BitDeskError, ensure } from "./errors.ts";
 import {
   captureGitSnapshot,
   checkedRepository,
@@ -57,7 +57,7 @@ export function checkIdempotencyReplay(
     .get(input.sessionId, input.operation, key);
   if (!existing) return { hit: false, inputSha };
   if (existing.input_sha256 !== inputSha) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IDEMPOTENCY_CONFLICT",
       `Idempotency key ${key} already used with different inputs`,
       5,
@@ -252,7 +252,7 @@ export function workSubmit(
     4,
   );
   if (preTask.version !== expectedVer) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "VERSION_CONFLICT",
       `task=${preTask.id} expected=${expectedVer} actual=${preTask.version}`,
       5,
@@ -319,7 +319,7 @@ export function workSubmit(
       4,
     );
     if (task.version !== expectedVer) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "VERSION_CONFLICT",
         `task=${task.id} expected=${expectedVer} actual=${task.version}`,
         5,
@@ -897,7 +897,7 @@ export function reviewApprove(
     requireActiveRole(store, task.id, session.id, "judge");
     ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
     if (task.version !== expectedVer) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "VERSION_CONFLICT",
         `task=${task.id} expected=${expectedVer} actual=${task.version}`,
         5,
@@ -1165,7 +1165,7 @@ export function reviewReject(
     requireActiveRole(store, task.id, session.id, "judge");
     ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
     if (task.version !== expectedVer) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "VERSION_CONFLICT",
         `task=${task.id} expected=${expectedVer} actual=${task.version}`,
         5,
@@ -1378,7 +1378,7 @@ export function deliverTask(
     const task = getTaskChecked(store, taskId);
     ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
     if (task.version !== expectedVer) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "VERSION_CONFLICT",
         `task=${task.id} expected=${expectedVer} actual=${task.version}`,
         5,

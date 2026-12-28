@@ -295,13 +295,13 @@ function resolveBinary(): {
   mode: "compiled" | "bun-ts";
   displayPath: string;
 } {
-  const compiled = join(REPO_ROOT, "dist/meldrail");
+  const compiled = join(REPO_ROOT, "dist/bk");
   if (existsSync(compiled)) {
     return {
       cmd: compiled,
       prefix: [],
       mode: "compiled",
-      displayPath: "dist/meldrail",
+      displayPath: "dist/bk",
     };
   }
   return {
@@ -410,7 +410,7 @@ function recordStep(
   const bytes = Buffer.byteLength(text, "utf8");
   const chars = text.length;
   const lines = countLines(text);
-  const cmdLabel = `meldrail ${args.join(" ")}`;
+  const cmdLabel = `bk ${args.join(" ")}`;
   return {
     lane,
     step,
@@ -429,7 +429,7 @@ function recordStep(
 async function runBenchmark(): Promise<BenchmarkReport> {
   const bin = resolveBinary();
   const baseline = collectBaseline();
-  const sandbox = mkdtempSync(join(tmpdir(), "meldrail-bench-"));
+  const sandbox = mkdtempSync(join(tmpdir(), "bitdesk-bench-"));
 
   try {
     const home = join(sandbox, "home");
@@ -446,7 +446,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     for (const [k, v] of Object.entries(process.env)) {
       if (typeof v === "string") env[k] = v;
     }
-    env.MELDRAIL_HOME = home;
+    env.BITDESK_HOME = home;
 
     // ------------------------------------------------------------------
     // 1. Patch-lane full workflow (cold start begins with `init`)
@@ -2383,7 +2383,7 @@ function fmtMs(ms: number): string {
 
 function printHumanReport(r: BenchmarkReport): void {
   console.log(
-    `Meldrail Reproducible Benchmark (${r.timestampUtc}) — ${r.host.binaryPath} (${r.host.binaryMode}) on ${r.host.platform}/${r.host.arch}, Bun ${r.host.bunVersion}`,
+    `BitDesk Reproducible Benchmark (${r.timestampUtc}) — ${r.host.binaryPath} (${r.host.binaryMode}) on ${r.host.platform}/${r.host.arch}, Bun ${r.host.bunVersion}`,
   );
   console.log(`Token estimate formula: ${r.tokenFormula}`);
   console.log("");
@@ -2407,9 +2407,7 @@ function printHumanReport(r: BenchmarkReport): void {
     console.log("");
   }
 
-  console.log(
-    "=== 2. Live Meldrail CLI Workflows (isolated temp DB + Git) ===",
-  );
+  console.log("=== 2. Live BitDesk CLI Workflows (isolated temp DB + Git) ===");
   console.log(
     `  Patch lane   (${String(r.patchLane.steps.length).padStart(2)} cmds): ${r.patchLane.totalBytes} B, ${r.patchLane.totalLines} L, ~${r.patchLane.totalEstTokens} tok, wall=${fmtMs(r.patchLane.totalWallMs)} ms, task next max=${r.patchLane.taskNextMaxLines} L / ${r.patchLane.taskNextMaxBytes} B`,
   );
@@ -2447,7 +2445,7 @@ function printHumanReport(r: BenchmarkReport): void {
 
 function renderMarkdownDoc(r: BenchmarkReport): string {
   const lines: string[] = [];
-  lines.push("# Meldrail Benchmark (Reproducible Measurement)");
+  lines.push("# BitDesk Benchmark (Reproducible Measurement)");
   lines.push("");
   lines.push(
     `Last run: \`${r.timestampUtc}\` using \`${r.host.binaryPath}\` (\`${r.host.binaryMode}\`) on \`${r.host.platform}/${r.host.arch}\` with **Bun ${r.host.bunVersion}** (SQLite WAL on local Linux disk).`,
@@ -2470,10 +2468,10 @@ function renderMarkdownDoc(r: BenchmarkReport): string {
     "- **Baseline (read-only):** Reads `~/Projects/agent-design/task/*.yaml`, `~/Projects/agent-design/task/*.md`, and `~/.config/opencode/agents/{orchestrator,explorer,planner,builder,judge}.md` without modifying them or reading `service.json`/`cli.json`.",
   );
   lines.push(
-    `  - **Meldrail live run:** Spawns the compiled \`dist/meldrail\` binary in an isolated temp \`MELDRAIL_HOME\` and fresh temp Git repository covering (a) full patch-lane lifecycle, (b) full feature-lane lifecycle with plan rejection + work rejection + finding resolution + repair, (c) ${r.adversarial.attemptedInvalid} adversarial defect-gate tests, and (d) cold + 14 warm latency iterations per command.`,
+    `  - **BitDesk live run:** Spawns the compiled \`dist/bk\` binary in an isolated temp \`BITDESK_HOME\` and fresh temp Git repository covering (a) full patch-lane lifecycle, (b) full feature-lane lifecycle with plan rejection + work rejection + finding resolution + repair, (c) ${r.adversarial.attemptedInvalid} adversarial defect-gate tests, and (d) cold + 14 warm latency iterations per command.`,
   );
   lines.push("");
-  lines.push("## 3. Side-by-side comparison: Baseline YAML vs Meldrail CLI");
+  lines.push("## 3. Side-by-side comparison: Baseline YAML vs BitDesk CLI");
   lines.push("");
 
   const patchPct =
@@ -2486,7 +2484,7 @@ function renderMarkdownDoc(r: BenchmarkReport): string {
       : "n/a";
 
   lines.push(
-    "| Metric | Baseline YAML (`agent-design`) | Meldrail Patch Lane | Meldrail Feature Lane (incl. 2 rejections) |",
+    "| Metric | Baseline YAML (`agent-design`) | BitDesk Patch Lane | BitDesk Feature Lane (incl. 2 rejections) |",
   );
   lines.push("|---|---:|---:|---:|");
   lines.push(
@@ -2556,7 +2554,7 @@ function renderMarkdownDoc(r: BenchmarkReport): string {
   lines.push("|---|---:|---:|---:|---:|---:|");
   for (const l of r.latency) {
     lines.push(
-      `| \`meldrail ${l.command}\` | ${fmtMs(l.coldMs)} | ${fmtMs(l.medianMs)} | ${fmtMs(l.p95Ms)} | ${fmtMs(l.maxMs)} | ${l.bytes} B |`,
+      `| \`bk ${l.command}\` | ${fmtMs(l.coldMs)} | ${fmtMs(l.medianMs)} | ${fmtMs(l.p95Ms)} | ${fmtMs(l.maxMs)} | ${l.bytes} B |`,
     );
   }
   lines.push("");
@@ -2578,7 +2576,7 @@ function renderMarkdownDoc(r: BenchmarkReport): string {
   }
   lines.push("");
 
-  lines.push("## 6. Documented baseline failures vs Meldrail guarantees");
+  lines.push("## 6. Documented baseline failures vs BitDesk guarantees");
   lines.push("");
   for (const issue of r.baseline.documentedBaselineIssues) {
     lines.push(`- ${issue}`);
@@ -2588,13 +2586,13 @@ function renderMarkdownDoc(r: BenchmarkReport): string {
   lines.push("## 7. Honest limitations");
   lines.push("");
   lines.push(
-    "- **Synthetic repo & commands:** The live workflows run inside a temporary Git repository with lightweight check commands (`grep`), so check execution time reflects Meldrail + Git worktree overhead rather than heavy project test suites.",
+    "- **Synthetic repo & commands:** The live workflows run inside a temporary Git repository with lightweight check commands (`grep`), so check execution time reflects BitDesk + Git worktree overhead rather than heavy project test suites.",
   );
   lines.push(
     "- **CLI micro-latency vs LLM multi-turn token cost:** This benchmark measures exact CLI response bytes/tokens and deterministic state-gate enforcement, not live multi-turn LLM reasoning token spend across external model APIs.",
   );
   lines.push(
-    "- **Token count approximation:** Exact provider tokenizer counts vary by model family; `Math.ceil(bytes / 4)` is used consistently as an explicit estimator for both baseline YAML/Markdown and Meldrail ASCII plain-text outputs.",
+    "- **Token count approximation:** Exact provider tokenizer counts vary by model family; `Math.ceil(bytes / 4)` is used consistently as an explicit estimator for both baseline YAML/Markdown and BitDesk ASCII plain-text outputs.",
   );
   lines.push(
     "- **Cooperative local trust:** As documented in `README.md` and `docs/SECURITY_RECOVERY.md`, same-user OS processes share SQLite access until a protected daemon/sandbox exists.",

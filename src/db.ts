@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { MeldrailError, ensure } from "./errors.ts";
+import { BitDeskError, ensure } from "./errors.ts";
 import { MIGRATIONS, SCHEMA_VERSION } from "./migrations.ts";
 
 export const OPERATOR_AGENT = "A-operator";
@@ -30,8 +30,8 @@ export function digest(input: string): string {
 export function homePath(home?: string): string {
   const value =
     home ??
-    process.env.MELDRAIL_HOME ??
-    join(homedir(), ".local", "state", "meldrail");
+    process.env.BITDESK_HOME ??
+    join(homedir(), ".local", "state", "bitdesk");
   return resolve(value);
 }
 
@@ -91,14 +91,14 @@ function assertMigrationChecksums(db: Database, upToVersion: number): void {
   for (const r of rows) {
     const expected = known.get(r.version);
     if (!expected) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "SCHEMA_MISMATCH",
         `Unknown migration version ${r.version} recorded in database`,
         9,
       );
     }
     if (r.checksum !== expected) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "SCHEMA_MISMATCH",
         `Migration ${r.version} checksum mismatch`,
         9,
@@ -109,7 +109,7 @@ function assertMigrationChecksums(db: Database, upToVersion: number): void {
   for (const m of MIGRATIONS) {
     if (m.version > upToVersion) continue;
     if (!applied.has(m.version)) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "SCHEMA_MISMATCH",
         `Missing migration record for version ${m.version}`,
         9,
@@ -123,9 +123,9 @@ function assertSchema(db: Database): void {
   if (version !== SCHEMA_VERSION) {
     const next =
       version < SCHEMA_VERSION
-        ? "Run 'meldrail migrate' to upgrade the database"
-        : "Upgrade the meldrail CLI to match the database schema";
-    throw new MeldrailError(
+        ? "Run 'bk migrate' to upgrade the database"
+        : "Upgrade the bk CLI to match the database schema";
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       `Database schema ${version} does not match supported ${SCHEMA_VERSION}`,
       9,
@@ -150,15 +150,11 @@ export class Store {
     options: { home?: string; initialize?: boolean; migrate?: boolean } = {},
   ) {
     this.directory = homePath(options.home);
-    this.file = join(this.directory, "meldrail.sqlite");
+    this.file = join(this.directory, "bitdesk.sqlite");
     const initializing = options.initialize === true;
     const migrating = options.migrate === true;
     if (!initializing && !existsSync(this.file)) {
-      throw new MeldrailError(
-        "NOT_INITIALIZED",
-        "Run 'meldrail init' first",
-        3,
-      );
+      throw new BitDeskError("NOT_INITIALIZED", "Run 'bk init' first", 3);
     }
     if (initializing) {
       mkdirSync(this.directory, { recursive: true, mode: 0o700 });
@@ -197,7 +193,7 @@ export class Store {
     const stamp = utc().replace(/[:.]/g, "-");
     const target = join(
       this.directory,
-      `meldrail.sqlite.bak-${safeLabel}-${stamp}`,
+      `bitdesk.sqlite.bak-${safeLabel}-${stamp}`,
     );
     const escaped = target.replace(/'/g, "''");
     this.db.exec(`VACUUM INTO '${escaped}'`);
@@ -222,7 +218,7 @@ export class Store {
   } {
     const before = migrationVersion(this.db);
     if (before > SCHEMA_VERSION) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "SCHEMA_MISMATCH",
         `Database schema ${before} is newer than supported ${SCHEMA_VERSION}`,
         9,
@@ -237,11 +233,7 @@ export class Store {
       return { from: before, to: before, applied: 0, backup: null };
     }
     if (before === 0 && !allowFreshBootstrap) {
-      throw new MeldrailError(
-        "NOT_INITIALIZED",
-        "Run 'meldrail init' first",
-        3,
-      );
+      throw new BitDeskError("NOT_INITIALIZED", "Run 'bk init' first", 3);
     }
 
     // Create an online backup before altering any existing database.
@@ -250,7 +242,7 @@ export class Store {
     this.write(() => {
       const current = migrationVersion(this.db);
       if (current > SCHEMA_VERSION) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "SCHEMA_MISMATCH",
           `Database schema ${current} is newer than supported ${SCHEMA_VERSION}`,
           9,

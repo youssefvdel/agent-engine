@@ -19,7 +19,7 @@ import {
   Store,
   utc,
 } from "./db.ts";
-import { MeldrailError, ensure } from "./errors.ts";
+import { BitDeskError, ensure } from "./errors.ts";
 import { checkedRepository } from "./git.ts";
 import { MIGRATIONS, SCHEMA_VERSION } from "./migrations.ts";
 import type { ObjectRow, RepositoryBindingRow } from "./model.ts";
@@ -86,21 +86,21 @@ function verifyDatabaseIntegrityAndSchema(db: Database): number {
       .query<{ user_version: number }, []>("PRAGMA user_version")
       .get();
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       "Backup database is corrupt or unreadable",
       9,
     );
   }
   if (!versionRow) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       "Cannot read backup database schema version",
       9,
     );
   }
   if (versionRow.user_version !== SCHEMA_VERSION) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       `Backup schema ${versionRow.user_version} does not match supported ${SCHEMA_VERSION}`,
       9,
@@ -115,7 +115,7 @@ function verifyDatabaseIntegrityAndSchema(db: Database): number {
       )
       .all();
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       "Backup database is missing valid schema_migrations table",
       9,
@@ -128,14 +128,14 @@ function verifyDatabaseIntegrityAndSchema(db: Database): number {
   for (const r of migrationRows) {
     const expected = known.get(r.version);
     if (!expected) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "SCHEMA_MISMATCH",
         `Unknown migration version ${r.version} in backup database`,
         9,
       );
     }
     if (r.checksum !== expected) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "SCHEMA_MISMATCH",
         `Backup migration ${r.version} checksum mismatch`,
         9,
@@ -146,7 +146,7 @@ function verifyDatabaseIntegrityAndSchema(db: Database): number {
   for (const m of MIGRATIONS) {
     if (m.version > SCHEMA_VERSION) continue;
     if (!applied.has(m.version)) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "SCHEMA_MISMATCH",
         `Missing migration record for version ${m.version} in backup database`,
         9,
@@ -164,7 +164,7 @@ function verifyDatabaseIntegrityAndSchema(db: Database): number {
       .query<Record<string, unknown>, []>("PRAGMA foreign_key_check")
       .all();
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       "Backup database failed SQLite integrity check",
       9,
@@ -172,14 +172,14 @@ function verifyDatabaseIntegrityAndSchema(db: Database): number {
   }
 
   if (integrityRow?.integrity_check !== "ok") {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       `Backup database integrity check failed: ${integrityRow?.integrity_check ?? "unknown"}`,
       9,
     );
   }
   if (fkRows.length > 0) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       `Backup database has ${fkRows.length} foreign key error(s)`,
       9,
@@ -228,21 +228,21 @@ export function backupStore(store: Store, outDir?: string): BackupResult {
     try {
       st = statSync(targetDir);
     } catch {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         `Cannot inspect backup directory ${targetDir}`,
         8,
       );
     }
     if (!st.isDirectory()) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "ALREADY_EXISTS",
         `Backup destination already exists and is not a directory: ${targetDir}`,
         4,
       );
     }
     if (readdirSync(targetDir).length > 0) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "ALREADY_EXISTS",
         `Backup directory already exists and is non-empty: ${targetDir}`,
         4,
@@ -261,7 +261,7 @@ export function backupStore(store: Store, outDir?: string): BackupResult {
       try {
         rawMachineId = readFileSync(srcMachineIdPath, "utf8").trim();
       } catch {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "IO_FAILURE",
           "Failed to read machine-id during backup",
           8,
@@ -277,7 +277,7 @@ export function backupStore(store: Store, outDir?: string): BackupResult {
       writeSecureFile(join(targetDir, "machine-id"), `${machineId}\n`);
     }
 
-    const backupDbPath = join(targetDir, "meldrail.sqlite");
+    const backupDbPath = join(targetDir, "bitdesk.sqlite");
     const escaped = backupDbPath.replace(/'/g, "''");
     store.db.exec(`VACUUM INTO '${escaped}'`);
     hardenFileMode(backupDbPath);
@@ -336,8 +336,8 @@ export function backupStore(store: Store, outDir?: string): BackupResult {
       }
     }
     cleanupBackupDirOnFailure(targetDir, existedBefore);
-    if (error instanceof MeldrailError) throw error;
-    throw new MeldrailError(
+    if (error instanceof BitDeskError) throw error;
+    throw new BitDeskError(
       "IO_FAILURE",
       error instanceof Error
         ? `Backup failed: ${error.message}`
@@ -353,7 +353,7 @@ function parseManifest(backupDir: string): BackupManifest {
   try {
     const st = statSync(manifestPath);
     if (!st.isFile()) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         "Backup manifest.json is not a regular file",
         8,
@@ -361,8 +361,8 @@ function parseManifest(backupDir: string): BackupManifest {
     }
     rawText = readFileSync(manifestPath, "utf8");
   } catch (error) {
-    if (error instanceof MeldrailError) throw error;
-    throw new MeldrailError(
+    if (error instanceof BitDeskError) throw error;
+    throw new BitDeskError(
       "IO_FAILURE",
       `Missing or unreadable backup manifest.json in ${backupDir}`,
       8,
@@ -373,7 +373,7 @@ function parseManifest(backupDir: string): BackupManifest {
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup manifest.json contains invalid JSON",
       8,
@@ -381,7 +381,7 @@ function parseManifest(backupDir: string): BackupManifest {
   }
 
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup manifest.json must be a JSON object",
       8,
@@ -390,14 +390,14 @@ function parseManifest(backupDir: string): BackupManifest {
 
   const obj = parsed as Record<string, unknown>;
   if (typeof obj.schema !== "number" || !Number.isInteger(obj.schema)) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup manifest.json has invalid schema field",
       8,
     );
   }
   if (obj.schema !== SCHEMA_VERSION) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       `Backup schema ${obj.schema} does not match supported ${SCHEMA_VERSION}`,
       9,
@@ -405,7 +405,7 @@ function parseManifest(backupDir: string): BackupManifest {
   }
 
   if (typeof obj.db_sha256 !== "string" || !SHA256_RE.test(obj.db_sha256)) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup manifest.json has invalid db_sha256",
       8,
@@ -416,7 +416,7 @@ function parseManifest(backupDir: string): BackupManifest {
     obj.machine_id !== null &&
     (typeof obj.machine_id !== "string" || !MACHINE_ID_RE.test(obj.machine_id))
   ) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup manifest.json has invalid machine_id",
       8,
@@ -427,7 +427,7 @@ function parseManifest(backupDir: string): BackupManifest {
     typeof obj.created_at !== "string" ||
     obj.created_at.trim().length === 0
   ) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup manifest.json has invalid created_at",
       8,
@@ -435,7 +435,7 @@ function parseManifest(backupDir: string): BackupManifest {
   }
 
   if (!Array.isArray(obj.objects)) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup manifest.json objects field must be an array",
       8,
@@ -446,7 +446,7 @@ function parseManifest(backupDir: string): BackupManifest {
   const objects: BackupManifestObject[] = [];
   for (const item of obj.objects) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         "Backup manifest.json contains invalid object entry",
         8,
@@ -454,7 +454,7 @@ function parseManifest(backupDir: string): BackupManifest {
     }
     const rec = item as Record<string, unknown>;
     if (typeof rec.sha256 !== "string" || !SHA256_RE.test(rec.sha256)) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         "Backup manifest.json object entry has invalid sha256",
         8,
@@ -465,7 +465,7 @@ function parseManifest(backupDir: string): BackupManifest {
       !Number.isSafeInteger(rec.byte_size) ||
       rec.byte_size < 0
     ) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         `Backup manifest.json object ${rec.sha256.slice(0, 12)} has invalid byte_size`,
         8,
@@ -473,14 +473,14 @@ function parseManifest(backupDir: string): BackupManifest {
     }
     const expectedPath = objectRelativePath(rec.sha256);
     if (rec.logical_relative_path !== expectedPath) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         `Backup manifest.json object ${rec.sha256.slice(0, 12)} has invalid logical_relative_path`,
         8,
       );
     }
     if (seenSha.has(rec.sha256)) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         `Duplicate object ${rec.sha256.slice(0, 12)} in backup manifest.json`,
         8,
@@ -512,14 +512,14 @@ function validateBackupDirectory(backupDir: string): {
   try {
     dirStat = statSync(backupDir);
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Backup directory not found: ${backupDir}`,
       8,
     );
   }
   if (!dirStat.isDirectory()) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Backup path is not a directory: ${backupDir}`,
       8,
@@ -534,7 +534,7 @@ function validateBackupDirectory(backupDir: string): {
     try {
       const st = statSync(machineFile);
       if (!st.isFile()) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "IO_FAILURE",
           "Backup machine-id is not a regular file",
           8,
@@ -542,15 +542,15 @@ function validateBackupDirectory(backupDir: string): {
       }
       rawMachine = readFileSync(machineFile, "utf8").trim();
     } catch (error) {
-      if (error instanceof MeldrailError) throw error;
-      throw new MeldrailError(
+      if (error instanceof BitDeskError) throw error;
+      throw new BitDeskError(
         "IO_FAILURE",
         "Missing or unreadable machine-id in backup directory",
         8,
       );
     }
     if (rawMachine !== manifest.machine_id) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         "Backup machine-id does not match manifest.json",
         8,
@@ -558,29 +558,29 @@ function validateBackupDirectory(backupDir: string): {
     }
   }
 
-  const backupDbPath = join(backupDir, "meldrail.sqlite");
+  const backupDbPath = join(backupDir, "bitdesk.sqlite");
   let dbBytes: Buffer;
   try {
     const st = statSync(backupDbPath);
     if (!st.isFile()) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
-        "Backup meldrail.sqlite is not a regular file",
+        "Backup bitdesk.sqlite is not a regular file",
         8,
       );
     }
     dbBytes = readFileSync(backupDbPath);
   } catch (error) {
-    if (error instanceof MeldrailError) throw error;
-    throw new MeldrailError(
+    if (error instanceof BitDeskError) throw error;
+    throw new BitDeskError(
       "IO_FAILURE",
-      "Missing or unreadable meldrail.sqlite in backup directory",
+      "Missing or unreadable bitdesk.sqlite in backup directory",
       8,
     );
   }
 
   if (sha256Bytes(dbBytes) !== manifest.db_sha256) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup database SHA-256 does not match manifest.json",
       8,
@@ -593,7 +593,7 @@ function validateBackupDirectory(backupDir: string): {
     backupDb = new Database(backupDbPath, { readonly: true });
     const dbVersion = verifyDatabaseIntegrityAndSchema(backupDb);
     if (dbVersion !== manifest.schema) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "SCHEMA_MISMATCH",
         `Backup database schema ${dbVersion} does not match manifest schema ${manifest.schema}`,
         9,
@@ -603,8 +603,8 @@ function validateBackupDirectory(backupDir: string): {
       .query<ObjectRow, []>("SELECT * FROM objects ORDER BY sha256")
       .all();
   } catch (error) {
-    if (error instanceof MeldrailError) throw error;
-    throw new MeldrailError(
+    if (error instanceof BitDeskError) throw error;
+    throw new BitDeskError(
       "SCHEMA_MISMATCH",
       "Failed to validate backup SQLite database",
       9,
@@ -624,7 +624,7 @@ function validateBackupDirectory(backupDir: string): {
     manifestBySha.set(mObj.sha256, mObj);
   }
   if (dbObjects.length !== manifestBySha.size) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       "Backup manifest object list does not match database objects table",
       8,
@@ -637,7 +637,7 @@ function validateBackupDirectory(backupDir: string): {
       mObj.byte_size !== dbObj.byte_size ||
       mObj.logical_relative_path !== dbObj.logical_relative_path
     ) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         `Backup manifest mismatch for object ${dbObj.sha256.slice(0, 12)}`,
         8,
@@ -665,27 +665,27 @@ export function restoreStore(
   // Pre-validate backup completely before touching homeDir.
   const validated = validateBackupDirectory(resolvedBackup);
 
-  const targetDbPath = join(resolvedHome, "meldrail.sqlite");
+  const targetDbPath = join(resolvedHome, "bitdesk.sqlite");
   if (existsSync(resolvedHome)) {
     let st: ReturnType<typeof statSync>;
     try {
       st = statSync(resolvedHome);
     } catch {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         `Cannot access target home directory ${resolvedHome}`,
         8,
       );
     }
     if (!st.isDirectory()) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "IO_FAILURE",
         `Target home path is not a directory: ${resolvedHome}`,
         8,
       );
     }
     if (existsSync(targetDbPath) && !force) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "ALREADY_EXISTS",
         `Store database already exists at ${targetDbPath}; pass --force to overwrite`,
         4,
@@ -702,7 +702,7 @@ export function restoreStore(
   );
 
   try {
-    const stagedDbPath = join(stagingDir, "meldrail.sqlite");
+    const stagedDbPath = join(stagingDir, "bitdesk.sqlite");
     writeSecureFile(stagedDbPath, validated.dbBytes);
 
     if (validated.manifest.machine_id !== null) {
@@ -770,8 +770,8 @@ export function restoreStore(
       machineId: validated.manifest.machine_id,
     };
   } catch (error) {
-    if (error instanceof MeldrailError) throw error;
-    throw new MeldrailError(
+    if (error instanceof BitDeskError) throw error;
+    throw new BitDeskError(
       "IO_FAILURE",
       error instanceof Error
         ? `Restore failed: ${error.message}`

@@ -68,7 +68,7 @@ export type CliRunner = (
   opts: CliExecOptions,
 ) => Promise<CliExecResult>;
 
-export interface MeldrailPluginOptions {
+export interface BitDeskPluginOptions {
   home?: string;
   defaultSession?: string;
   runner?: CliRunner;
@@ -97,7 +97,7 @@ function pickSignal(context: unknown): AbortSignal | undefined {
 
 function resolveBunBin(): string {
   const override =
-    process.env.MELDRAIL_BUN_BIN?.trim() || process.env.BUN_BIN?.trim();
+    process.env.BITDESK_BUN_BIN?.trim() || process.env.BUN_BIN?.trim();
   if (override) return override;
   const execBase = basename(process.execPath);
   if (execBase === "bun" || execBase === "bunx") return process.execPath;
@@ -112,8 +112,8 @@ function resolveBunBin(): string {
   return "bun";
 }
 
-export function resolveMeldrailCommand(): [string, ...string[]] {
-  const override = process.env.MELDRAIL_BIN?.trim();
+export function resolveBitDeskCommand(): [string, ...string[]] {
+  const override = process.env.BITDESK_BIN?.trim();
   if (override) {
     if (override.endsWith(".ts")) {
       return [resolveBunBin(), "run", override];
@@ -124,18 +124,18 @@ export function resolveMeldrailCommand(): [string, ...string[]] {
   if (existsSync(cliTs)) {
     return [resolveBunBin(), "run", cliTs];
   }
-  const distBin = join(REPO_ROOT, "dist/meldrail");
+  const distBin = join(REPO_ROOT, "dist/bk");
   if (existsSync(distBin)) {
     return [distBin];
   }
-  return ["meldrail"];
+  return ["bitdesk"];
 }
 
-export async function runMeldrailCli(
+export async function runBitDeskCli(
   argv: string[],
   opts: CliExecOptions,
 ): Promise<CliExecResult> {
-  const [cmd, ...prefixArgs] = resolveMeldrailCommand();
+  const [cmd, ...prefixArgs] = resolveBitDeskCommand();
   const fullArgs = [...prefixArgs, ...argv];
 
   return await new Promise<CliExecResult>((resolvePromise) => {
@@ -163,7 +163,7 @@ export async function runMeldrailCli(
       finish({
         exitCode: 8,
         stdout,
-        stderr: stderr || "ERR IO_FAILURE Meldrail CLI aborted",
+        stderr: stderr || "ERR IO_FAILURE BitDesk CLI aborted",
       });
     };
 
@@ -173,7 +173,7 @@ export async function runMeldrailCli(
         finish({
           exitCode: 8,
           stdout: "",
-          stderr: "ERR IO_FAILURE Meldrail CLI aborted",
+          stderr: "ERR IO_FAILURE BitDesk CLI aborted",
         });
         return;
       }
@@ -192,7 +192,7 @@ export async function runMeldrailCli(
         stdout,
         stderr:
           stderr ||
-          `ERR IO_FAILURE Meldrail CLI timed out after ${opts.timeoutMs}ms`,
+          `ERR IO_FAILURE BitDesk CLI timed out after ${opts.timeoutMs}ms`,
       });
     }, opts.timeoutMs);
 
@@ -290,11 +290,11 @@ function resolveSessionArg(
   if (rawSession !== undefined) {
     return validateString(rawSession, "session", 128);
   }
-  const envSession = defaultSession ?? process.env.MELDRAIL_SESSION?.trim();
+  const envSession = defaultSession ?? process.env.BITDESK_SESSION?.trim();
   if (!envSession) {
     return {
       ok: false,
-      error: "ERR SESSION_REQUIRED Pass session or set MELDRAIL_SESSION",
+      error: "ERR SESSION_REQUIRED Pass session or set BITDESK_SESSION",
     };
   }
   return validateString(envSession, "session", 128);
@@ -305,15 +305,15 @@ function buildChildEnv(home?: string): Record<string, string> {
   for (const [k, v] of Object.entries(process.env)) {
     if (typeof v === "string") env[k] = v;
   }
-  if (home) env.MELDRAIL_HOME = home;
+  if (home) env.BITDESK_HOME = home;
   return env;
 }
 
 export function buildToolDefinitions(
   ctx: PluginHost,
-  options: MeldrailPluginOptions = {},
+  options: BitDeskPluginOptions = {},
 ): ToolDefinition[] {
-  const runner = options.runner ?? runMeldrailCli;
+  const runner = options.runner ?? runBitDeskCli;
   const shapeOptions = options.shapeOptions ?? {};
   const cwd = ctx.location?.directory;
   const baseTimeoutMs = options.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS;
@@ -337,22 +337,22 @@ export function buildToolDefinitions(
         ? res.stdout.trimEnd() || "OK"
         : res.stderr.trimEnd() ||
           res.stdout.trimEnd() ||
-          `ERR INTERNAL meldrail exited with code ${res.exitCode}`;
+          `ERR INTERNAL bk exited with code ${res.exitCode}`;
     return { content: shapeToolText(rawText, shapeOptions).text };
   };
 
   return [
     {
-      name: "meldrail_next",
+      name: "bk_next",
       description:
-        "Get the compact next action for a Meldrail task and session role.",
+        "Get the compact next action for a BitDesk task and session role.",
       input: {
         type: "object",
         properties: {
           task: { type: "string", description: "Task ID (e.g. T-...)" },
           session: {
             type: "string",
-            description: "Caller session ID (defaults to MELDRAIL_SESSION)",
+            description: "Caller session ID (defaults to BITDESK_SESSION)",
           },
           role: { type: "string", description: "Optional role filter" },
         },
@@ -379,15 +379,15 @@ export function buildToolDefinitions(
       },
     },
     {
-      name: "meldrail_inbox",
+      name: "bk_inbox",
       description:
-        "List unacknowledged Meldrail inbox messages for a session, or show one message by ID.",
+        "List unacknowledged BitDesk inbox messages for a session, or show one message by ID.",
       input: {
         type: "object",
         properties: {
           session: {
             type: "string",
-            description: "Session ID (defaults to MELDRAIL_SESSION)",
+            description: "Session ID (defaults to BITDESK_SESSION)",
           },
           message: {
             type: "string",
@@ -450,15 +450,15 @@ export function buildToolDefinitions(
       },
     },
     {
-      name: "meldrail_inbox_ack",
-      description: "Acknowledge a Meldrail inbox message.",
+      name: "bk_inbox_ack",
+      description: "Acknowledge a BitDesk inbox message.",
       input: {
         type: "object",
         properties: {
           message: { type: "string", description: "Message ID (e.g. M-1)" },
           session: {
             type: "string",
-            description: "Session ID (defaults to MELDRAIL_SESSION)",
+            description: "Session ID (defaults to BITDESK_SESSION)",
           },
         },
         required: ["message"],
@@ -481,7 +481,7 @@ export function buildToolDefinitions(
       },
     },
     {
-      name: "meldrail_message_send",
+      name: "bk_message_send",
       description: "Send a compact plain-text message to another session.",
       input: {
         type: "object",
@@ -490,7 +490,7 @@ export function buildToolDefinitions(
           text: { type: "string", description: "Message body (<=16000 chars)" },
           session: {
             type: "string",
-            description: "Sender session ID (defaults to MELDRAIL_SESSION)",
+            description: "Sender session ID (defaults to BITDESK_SESSION)",
           },
           task: { type: "string", description: "Optional task ID" },
           key: { type: "string", description: "Optional idempotency key" },
@@ -540,9 +540,9 @@ export function buildToolDefinitions(
       },
     },
     {
-      name: "meldrail_work_submit",
+      name: "bk_work_submit",
       description:
-        "Submit a clean Git work snapshot for Meldrail contract verification.",
+        "Submit a clean Git work snapshot for BitDesk contract verification.",
       input: {
         type: "object",
         properties: {
@@ -555,7 +555,7 @@ export function buildToolDefinitions(
           },
           session: {
             type: "string",
-            description: "Builder session ID (defaults to MELDRAIL_SESSION)",
+            description: "Builder session ID (defaults to BITDESK_SESSION)",
           },
           worktree: {
             type: "string",
@@ -617,9 +617,9 @@ export function buildToolDefinitions(
       },
     },
     {
-      name: "meldrail_check_run",
+      name: "bk_check_run",
       description:
-        "Execute acceptance checks for a verifying Meldrail task in a detached clean worktree.",
+        "Execute acceptance checks for a verifying BitDesk task in a detached clean worktree.",
       input: {
         type: "object",
         properties: {
@@ -634,7 +634,7 @@ export function buildToolDefinitions(
           },
           session: {
             type: "string",
-            description: "Caller session ID (defaults to MELDRAIL_SESSION)",
+            description: "Caller session ID (defaults to BITDESK_SESSION)",
           },
         },
         required: ["task"],
@@ -689,9 +689,9 @@ export function buildToolDefinitions(
       },
     },
     {
-      name: "meldrail_review_show",
+      name: "bk_review_show",
       description:
-        "Show compact review summary for a Meldrail work or plan artifact.",
+        "Show compact review summary for a BitDesk work or plan artifact.",
       input: {
         type: "object",
         properties: {
@@ -734,9 +734,9 @@ export function buildToolDefinitions(
   ];
 }
 
-export async function setupMeldrailPlugin(
+export async function setupBitDeskPlugin(
   ctx: PluginHost,
-  options: MeldrailPluginOptions = {},
+  options: BitDeskPluginOptions = {},
 ): Promise<() => void> {
   const cleanups: Array<() => void> = [];
   const track = (reg: Disposable | undefined): void => {
@@ -764,7 +764,7 @@ export async function setupMeldrailPlugin(
     }
   } else {
     console.warn(
-      "[meldrail] host tool.transform/register unavailable; tools not registered",
+      "[bitdesk] host tool.transform/register unavailable; tools not registered",
     );
   }
 
@@ -780,7 +780,7 @@ export async function setupMeldrailPlugin(
     );
   } else {
     console.warn(
-      "[meldrail] host tool.hook unavailable; execute.after shaping disabled",
+      "[bitdesk] host tool.hook unavailable; execute.after shaping disabled",
     );
   }
 
@@ -810,8 +810,8 @@ export async function setupMeldrailPlugin(
 }
 
 export default {
-  id: "meldrail",
+  id: "bitdesk",
   async setup(ctx: PluginHost): Promise<() => void> {
-    return await setupMeldrailPlugin(ctx);
+    return await setupBitDeskPlugin(ctx);
   },
 };

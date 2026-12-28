@@ -1,6 +1,6 @@
-# Meldrail — Architecture Decision Record (DRAFT)
+# BitDesk — Architecture Decision Record (DRAFT)
 
-Date: 2026-12-28. Project: `agent-engine` (directory stays generic until name is approved). Product name: **Meldrail (provisional)**.
+Date: 2026-12-28. Project: `agent-engine` (directory stays generic until name is approved). Product name: **BitDesk (provisional)**.
 
 **Status:** Design baseline. Do not confuse the target model with implemented functionality.
 **Primary interface:** CLI. MCP/OpenCode adapters and a dashboard are later clients, not dependencies of the core.
@@ -20,7 +20,7 @@ flowchart TB
     Human["Operator / human"]
     Agents["OpenCode agent sessions\nExplorer • Planner • Builder • Judge"]
     Other["Other terminal-capable agents"]
-    CLI["meldrail CLI\ncompact | JSON, stdin JSON"]
+    CLI["bk CLI\ncompact | JSON, stdin JSON"]
     Domain["Application commands\nvalidation → permission → transaction"]
     Policy["Deterministic policy / state machine"]
     Repo["Git adapter\nargv only, no shell interpolation"]
@@ -80,10 +80,10 @@ An agent may hold different roles on unrelated tasks. For the same task, a revie
 
 ```text
 /home/youssefvdel/Projects/<existing-repo>  source of truth for code
-/home/youssefvdel/.local/state/meldrail/
-  meldrail.sqlite                          authoritative state
-  meldrail.sqlite-wal / -shm              managed by SQLite
-/home/youssefvdel/.local/share/meldrail/
+/home/youssefvdel/.local/state/bitdesk/
+  bitdesk.sqlite                          authoritative state
+  bitdesk.sqlite-wal / -shm              managed by SQLite
+/home/youssefvdel/.local/share/bitdesk/
   objects/sha256/<aa>/<remaining-digest> immutable evidence blobs
   tmp/                                    staged writes and check captures
   worktrees/<task-id>/<attempt-id>/       isolated task worktrees (later)
@@ -147,9 +147,9 @@ I24 A rejected or canceled branch of work never becomes implicitly approved afte
 
 A terminal-capable agent executes compact plain-text commands directly (matching `src/cli.ts` — no default JSON or YAML):
 ```bash
-meldrail task next T-42 --session S-1
-meldrail message send --session S-1 --to S-2 --task T-42 --text "Implementation ready" --key k1
-meldrail contract show T-42
+bk task next T-42 --session S-1
+bk message send --session S-1 --to S-2 --task T-42 --text "Implementation ready" --key k1
+bk contract show T-42
 ```
 Future `--format=json` is opt-in for integrations only. A future MCP adapter maps these actions to typed tools without changing the core.
 
@@ -158,7 +158,7 @@ Future `--format=json` is opt-in for integrations only. A future MCP adapter map
 **Accepted (updated 2026-12-28, decisions D1–D8):**
 - 2-repo topology: `agent-engine` (code + future adapter) separate from `~/.config/opencode` (live personal config); `agent-design` archived after migrating useful references.
 - Two explicit task lanes (`patch` and `feature`) so small fixes do not run through unnecessary research/plan bureaucracy.
-- CLI-first compact plain text (`--to` for target, `--session` / `MELDRAIL_SESSION` exclusively for caller), local SQLite/WAL, append-only events, immutable revisions, monotonic `lease_epoch`, single live role per `(task, session)`, persisted `machine-id`, and `git_common_dir` repository identity.
+- CLI-first compact plain text (`--to` for target, `--session` / `BITDESK_SESSION` exclusively for caller), local SQLite/WAL, append-only events, immutable revisions, monotonic `lease_epoch`, single live role per `(task, session)`, persisted `machine-id`, and `git_common_dir` repository identity.
 - Incremental vertical-slice migrations (never deploying all 29 target tables upfront).
 
 **Unresolved, blocked from production release:**

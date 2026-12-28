@@ -1,4 +1,4 @@
-# Meldrail requirement traceability + architecture audit checklist
+# BitDesk requirement traceability + architecture audit checklist
 
 Date: 2026-12-28. **Updated for Migrations 1–3 + OpenCode V2 Adapter + M5 Benchmark.**
 Executable checks live in `tests/*.test.ts`, `tests/cli_smoke.sh`, `tests/schema_audit.py`, and `scripts/benchmark.ts`. Features marked **Deferred** below are explicitly not implemented yet.
@@ -7,7 +7,7 @@ Executable checks live in `tests/*.test.ts`, `tests/cli_smoke.sh`, `tests/schema
 
 | Req | User need | Implemented mechanism | Status | Test coverage |
 |---|---|---|---|---|
-| REQ-01 | CLI usable by all terminal-capable agents | `src/cli.ts` compact flag/argv grammar, `dist/meldrail` compiled binary | **Implemented** | `tests/engine.test.ts`, `tests/cli_smoke.sh` |
+| REQ-01 | CLI usable by all terminal-capable agents | `src/cli.ts` compact flag/argv grammar, `dist/bk` compiled binary | **Implemented** | `tests/engine.test.ts`, `tests/cli_smoke.sh` |
 | REQ-02 | Minimal agent context | `<=4`-line `task next`, 1-line writes, bounded `inbox`, `objects/` excerpting | **Implemented** | `tests/engine.test.ts`, `tests/feature_lane.test.ts`, `scripts/benchmark.ts` |
 | REQ-03 | Projects in existing Git locations | `projects` + `repository_bindings` via `--git-common-dir` + `machine-id` | **Implemented** | `tests/engine.test.ts`, `tests/patch_lane.test.ts` |
 | REQ-04 | Task contract inputs without YAML | `contract_drafts`, `contract start/req/check/seal/show`, `--revise` | **Implemented** | `tests/engine.test.ts`, `tests/feature_lane.test.ts` |
@@ -59,7 +59,7 @@ bash tests/cli_smoke.sh
 - `task next`: `<=4` lines, measured max **290 B** (patch) / **335 B** (feature across all stages).
 - `message send`: `1` line.
 - `inbox`: default max 5 messages, opt-in max 20.
-- Warm CLI latency (`dist/meldrail` on Linux local disk): **21–29 ms** median (`version` 21.3 ms, `task next` 24.4 ms, `doctor` 29.0 ms), well under the `<100 ms` budget.
+- Warm CLI latency (`dist/bk` on Linux local disk): **21–29 ms** median (`version` 21.3 ms, `task next` 24.4 ms, `doctor` 29.0 ms), well under the `<100 ms` budget.
 - Coordination payload vs baseline 7-YAML set (`112,523 B`): **1,926 B** (`98.3%` smaller) for patch lane; **3,974 B** (`96.5%` smaller) for full feature lane with two rejection cycles.
 - Adversarial defect rejection rate: **8/8 (100%)** blocked.
 - Daemon RAM `<50 MiB`: deferred (no persistent daemon in CLI-first release).

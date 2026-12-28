@@ -22,7 +22,7 @@ import {
   worktreesDir,
 } from "../src/db.ts";
 import { Engine } from "../src/engine.ts";
-import { MeldrailError, type ErrorCode } from "../src/errors.ts";
+import { BitDeskError, type ErrorCode } from "../src/errors.ts";
 import {
   INITIAL_SCHEMA,
   MIGRATION_2_CONTRACTS,
@@ -47,7 +47,7 @@ type Fixture = {
 const created: Fixture[] = [];
 
 function createFixture(): Fixture {
-  const root = mkdtempSync(join(tmpdir(), "meldrail-patch-"));
+  const root = mkdtempSync(join(tmpdir(), "bitdesk-patch-"));
   const home = join(root, "state");
   const repo = join(root, "repo");
   mkdirSync(repo);
@@ -85,7 +85,7 @@ function errorCode(fn: () => unknown, code: ErrorCode): void {
     fn();
     throw new Error(`Expected ${code}, but operation succeeded`);
   } catch (error) {
-    if (!(error instanceof MeldrailError)) throw error;
+    if (!(error instanceof BitDeskError)) throw error;
     expect(error.code).toBe(code);
   }
 }
@@ -98,7 +98,7 @@ async function asyncErrorCode(
     await fn();
     throw new Error(`Expected ${code}, but operation succeeded`);
   } catch (error) {
-    if (!(error instanceof MeldrailError)) throw error;
+    if (!(error instanceof BitDeskError)) throw error;
     expect(error.code).toBe(code);
   }
 }
@@ -198,11 +198,11 @@ function setupPatchTask(
 }
 
 test("v2 database migrates cleanly to v3 with backup and preserves v1/v2 data", () => {
-  const root = mkdtempSync(join(tmpdir(), "meldrail-v2-v3-"));
+  const root = mkdtempSync(join(tmpdir(), "bitdesk-v2-v3-"));
   try {
     const home = join(root, "state");
     mkdirSync(home, { recursive: true, mode: 0o700 });
-    const dbPath = join(home, "meldrail.sqlite");
+    const dbPath = join(home, "bitdesk.sqlite");
     const db = new Database(dbPath, { create: true });
     db.exec("PRAGMA journal_mode=WAL");
     db.exec("PRAGMA foreign_keys=ON");
@@ -238,7 +238,7 @@ test("v2 database migrates cleanly to v3 with backup and preserves v1/v2 data", 
     const out = dispatch(["migrate"], home);
     expect(out).toBe(`OK schema=${SCHEMA_VERSION} from=2 applied=1`);
     expect(
-      readdirSync(home).some((n) => n.startsWith("meldrail.sqlite.bak-v2-")),
+      readdirSync(home).some((n) => n.startsWith("bitdesk.sqlite.bak-v2-")),
     ).toBe(true);
 
     const store = new Store({ home });

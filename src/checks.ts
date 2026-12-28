@@ -9,7 +9,7 @@ import {
   worktreesDir,
   type Store,
 } from "./db.ts";
-import { MeldrailError, ensure } from "./errors.ts";
+import { BitDeskError, ensure } from "./errors.ts";
 import {
   assertContainedCwd,
   createDetachedWorktree,
@@ -477,7 +477,7 @@ export async function runSingleCheck(
 
     const latest = runs[0] ?? null;
     if (latest?.status === "running") {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "ROLE_TAKEN",
         `Check ${check.check_key} is already running (${latest.id})`,
         4,
@@ -602,7 +602,7 @@ export async function runSingleCheck(
 
   let execOutcome:
     | { ok: true; exec: ExecResult }
-    | { ok: false; error: MeldrailError; errorCode: string };
+    | { ok: false; error: BitDeskError; errorCode: string };
 
   try {
     createDetachedWorktree(binding.absolute_path, wtPath, snapshot.commit_oid);
@@ -617,9 +617,9 @@ export async function runSingleCheck(
     execOutcome = { ok: true, exec };
   } catch (error) {
     const melErr =
-      error instanceof MeldrailError
+      error instanceof BitDeskError
         ? error
-        : new MeldrailError("IO_FAILURE", "Check worktree execution failed", 8);
+        : new BitDeskError("IO_FAILURE", "Check worktree execution failed", 8);
     const errorCode =
       melErr.code === "INVALID_INPUT" ? "PATH_ESCAPE" : "WORKTREE_ERROR";
     execOutcome = { ok: false, error: melErr, errorCode };
@@ -776,7 +776,7 @@ export async function runSingleCheck(
     if (status === "infra_error") {
       return {
         action: "infra_error" as const,
-        error: new MeldrailError(
+        error: new BitDeskError(
           "IO_FAILURE",
           `Check ${check.check_key} infra error: ${summary}`,
           8,
@@ -876,7 +876,7 @@ export async function runSingleCheck(
   });
 
   if (phaseB.action === "fenced") {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "VERSION_CONFLICT",
       `Check run ${run.id} fenced out by concurrent task state change`,
       5,
@@ -889,7 +889,7 @@ export async function runSingleCheck(
     phaseB.action === "mandatory_failed" ||
     phaseB.action === "optional_failed"
   ) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "CHECK_FAILED",
       `Check ${check.check_key} ${phaseB.run.status}: ${phaseB.run.summary ?? phaseB.run.error_code ?? "failed"}`,
       7,
@@ -965,7 +965,7 @@ export async function runAllChecks(
       passedCount++;
       completedRuns.push(outcome.run);
     } catch (error) {
-      if (error instanceof MeldrailError && error.code === "CHECK_FAILED") {
+      if (error instanceof BitDeskError && error.code === "CHECK_FAILED") {
         if (check.mandatory === 1) {
           throw error;
         }

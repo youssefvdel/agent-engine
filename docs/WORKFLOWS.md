@@ -1,4 +1,4 @@
-# Meldrail workflow state machines and execution traces
+# BitDesk workflow state machines and execution traces
 
 **Design candidate — executable transition tables and property tests required before production.**
 Only the engine may transition stages. A message never changes task stage on its own.
@@ -144,7 +144,7 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
     participant O as Operator
-    participant C as Meldrail CLI + core
+    participant C as BitDesk CLI + core
     participant DB as SQLite
     participant P as Planner
     participant B as Builder
@@ -195,7 +195,7 @@ sequenceDiagram
 ### Judge offline
 1. Builder submit queues request and commits.
 2. CLI exits. Task stays `work_review`; messages persist.
-3. Judge later runs `meldrail inbox`, can inspect and review without builder process being alive.
+3. Judge later runs `bk inbox`, can inspect and review without builder process being alive.
 4. No claim of real-time wake-up until native plugin exists.
 
 ### Error during migration
@@ -212,7 +212,7 @@ sequenceDiagram
 
 ## 9. Avoid making good agent experiences depend on the state machine being visible
 
-`meldrail task next` selects the highest-priority permitted single action based on stage, role, blockers, and assignment; output at most four lines. It should never tell the agent to read every event. `task timeline` and `artifact show` exist for explicit debugging, not on the happy path.
+`bk task next` selects the highest-priority permitted single action based on stage, role, blockers, and assignment; output at most four lines. It should never tell the agent to read every event. `task timeline` and `artifact show` exist for explicit debugging, not on the happy path.
 
 ## 10. Known design gaps to close before building
 

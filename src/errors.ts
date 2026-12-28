@@ -24,7 +24,7 @@ export type ErrorCode =
   | "IO_FAILURE"
   | "INTERNAL";
 
-export class MeldrailError extends Error {
+export class BitDeskError extends Error {
   constructor(
     public readonly code: ErrorCode,
     message: string,
@@ -32,7 +32,7 @@ export class MeldrailError extends Error {
     public readonly next?: string,
   ) {
     super(message);
-    this.name = "MeldrailError";
+    this.name = "BitDeskError";
   }
 }
 
@@ -42,16 +42,16 @@ export function ensure(
   message: string,
   exitCode: number,
 ): asserts condition {
-  if (!condition) throw new MeldrailError(code, message, exitCode);
+  if (!condition) throw new BitDeskError(code, message, exitCode);
 }
 
-export function classify(error: unknown): MeldrailError {
-  if (error instanceof MeldrailError) return error;
+export function classify(error: unknown): BitDeskError {
+  if (error instanceof BitDeskError) return error;
   if (
     error instanceof Error &&
     /database is locked|database is busy/i.test(error.message)
   ) {
-    return new MeldrailError(
+    return new BitDeskError(
       "DB_BUSY",
       "SQLite is busy; retry the same operation",
       8,
@@ -63,20 +63,20 @@ export function classify(error: unknown): MeldrailError {
       error.message,
     )
   ) {
-    return new MeldrailError(
+    return new BitDeskError(
       "ALREADY_EXISTS",
       "A unique record already exists",
       4,
     );
   }
   if (error instanceof Error && /SQLITE_CONSTRAINT/i.test(error.message)) {
-    return new MeldrailError(
+    return new BitDeskError(
       "CONSTRAINT_VIOLATION",
       "Database invariant rejected the operation",
       9,
     );
   }
-  return new MeldrailError(
+  return new BitDeskError(
     "INTERNAL",
     "Internal error; inspect local diagnostics",
     9,

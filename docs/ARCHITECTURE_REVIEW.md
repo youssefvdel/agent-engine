@@ -1,4 +1,4 @@
-# Meldrail architecture audit — bottom-up and top-down passes
+# BitDesk architecture audit — bottom-up and top-down passes
 
 Date: 2026-12-28. Prepared from the proposed SQL, domain/CLI contracts, failure matrix and Git-based workflow. **This is an engineering review, not a claim of formal proof or production certification.**
 

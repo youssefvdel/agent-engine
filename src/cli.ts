@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { Store, homePath } from "./db.ts";
 import { Engine } from "./engine.ts";
-import { MeldrailError, classify } from "./errors.ts";
+import { BitDeskError, classify } from "./errors.ts";
 import { SCHEMA_VERSION } from "./migrations.ts";
 import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
 
@@ -16,54 +16,54 @@ function sanitizeMultiline(value: string): string {
     .trimEnd();
 }
 
-const HELP = `meldrail v0.1 — compact CLI-first agent collaboration
-  meldrail init [--home PATH]
-  meldrail migrate [--home PATH]
-  meldrail backup [--out DIR] | restore DIR [--force]
-  meldrail doctor | version
-  meldrail project add PATH --name NAME
-  meldrail project list [--limit N] [--cursor C] | project show ID
-  meldrail agent register --name NAME --provider PROVIDER [--model MODEL]
-  meldrail agent list [--limit N] [--cursor C] | agent enable ID | agent disable ID
-  meldrail session start --agent ID [--adapter cli] [--external-ref REF]
-  meldrail session status --session ID | session close --session ID [--reason TEXT]
-  meldrail task new --project ID --title TEXT --goal TEXT [--lane patch|feature]
-  meldrail task list --project ID [--limit N] [--cursor C] | task show ID
-  meldrail task assign ID --to SESSION --role ROLE --if-version N
-  meldrail task revoke ID --role ROLE --if-version N --reason TEXT
-  meldrail task pause ID --if-version N --reason TEXT | task resume ID --if-version N --reason TEXT
-  meldrail task cancel ID --if-version N --reason TEXT
-  meldrail task deliver [ID] --kind handoff|merge|deploy --ref REF --note TEXT --if-version N [--key KEY]
-  meldrail task claim ID --role ROLE --session ID
-  meldrail task release ID --role ROLE --session ID
-  meldrail task heartbeat ID --session ID [--role ROLE]
-  meldrail task next ID --session ID [--role ROLE]
-  meldrail task timeline ID [--limit N] [--cursor C]
-  meldrail contract start ID [--revise --if-version N] [--session ID] [--waive-research REASON]
-  meldrail contract show ID
-  meldrail contract req add ID --key K --title T (--text D | --text-file F) [--optional] [--if-draft-version N] [--session ID]
-  meldrail contract req remove ID --key K [--if-draft-version N] [--session ID]
-  meldrail contract check add ID --key K --title T --reqs K1,K2 [--cwd REL] [--timeout SEC] [--optional] [--if-draft-version N] [--session ID] -- ARGV...
-  meldrail contract check remove ID --key K [--if-draft-version N] [--session ID]
-  meldrail contract seal ID --if-draft-version N --if-version M [--session ID]
-  meldrail research add [TASK] --key K --source S (--text D | --text-file F) [--req R] [--if-draft-version N] [--session ID]
-  meldrail research submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]
-  meldrail plan step add [TASK] --key K --title T (--text D | --text-file F) [--reqs K1,K2] [--if-draft-version N] [--session ID]
-  meldrail plan step list [TASK] | plan show ID [--step KEY]
-  meldrail plan submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]
-  meldrail work submit [TASK] --summary S --if-version N --session ID [--worktree PATH] [--key KEY]
-  meldrail check list [TASK] [--work ID] | check show CR-... | check recover [TASK]
-  meldrail check run [TASK] (--check KEY | --all) [--session ID]
-  meldrail evidence show SHA256 [--lines N]
-  meldrail review show ID [--session ID]
-  meldrail review finding add ID --severity S (--text D | --text-file F) [--req R] --session ID
-  meldrail review finding resolve --finding F-... --artifact ID --resolution R (--text D | --text-file F) [--session ID]
-  meldrail review approve ID --note N --if-version N --session ID [--key KEY]
-  meldrail review reject ID --note N --if-version N --session ID [--key KEY]
-  meldrail message send --to SESSION (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]
-  meldrail inbox --session ID [--limit N] [--cursor C]
-  meldrail inbox show MESSAGE --session ID
-  meldrail inbox ack MESSAGE --session ID
+const HELP = `bk v0.1 — compact CLI-first agent collaboration
+  bk init [--home PATH]
+  bk migrate [--home PATH]
+  bk backup [--out DIR] | restore DIR [--force]
+  bk doctor | version
+  bk project add PATH --name NAME
+  bk project list [--limit N] [--cursor C] | project show ID
+  bk agent register --name NAME --provider PROVIDER [--model MODEL]
+  bk agent list [--limit N] [--cursor C] | agent enable ID | agent disable ID
+  bk session start --agent ID [--adapter cli] [--external-ref REF]
+  bk session status --session ID | session close --session ID [--reason TEXT]
+  bk task new --project ID --title TEXT --goal TEXT [--lane patch|feature]
+  bk task list --project ID [--limit N] [--cursor C] | task show ID
+  bk task assign ID --to SESSION --role ROLE --if-version N
+  bk task revoke ID --role ROLE --if-version N --reason TEXT
+  bk task pause ID --if-version N --reason TEXT | task resume ID --if-version N --reason TEXT
+  bk task cancel ID --if-version N --reason TEXT
+  bk task deliver [ID] --kind handoff|merge|deploy --ref REF --note TEXT --if-version N [--key KEY]
+  bk task claim ID --role ROLE --session ID
+  bk task release ID --role ROLE --session ID
+  bk task heartbeat ID --session ID [--role ROLE]
+  bk task next ID --session ID [--role ROLE]
+  bk task timeline ID [--limit N] [--cursor C]
+  bk contract start ID [--revise --if-version N] [--session ID] [--waive-research REASON]
+  bk contract show ID
+  bk contract req add ID --key K --title T (--text D | --text-file F) [--optional] [--if-draft-version N] [--session ID]
+  bk contract req remove ID --key K [--if-draft-version N] [--session ID]
+  bk contract check add ID --key K --title T --reqs K1,K2 [--cwd REL] [--timeout SEC] [--optional] [--if-draft-version N] [--session ID] -- ARGV...
+  bk contract check remove ID --key K [--if-draft-version N] [--session ID]
+  bk contract seal ID --if-draft-version N --if-version M [--session ID]
+  bk research add [TASK] --key K --source S (--text D | --text-file F) [--req R] [--if-draft-version N] [--session ID]
+  bk research submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]
+  bk plan step add [TASK] --key K --title T (--text D | --text-file F) [--reqs K1,K2] [--if-draft-version N] [--session ID]
+  bk plan step list [TASK] | plan show ID [--step KEY]
+  bk plan submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]
+  bk work submit [TASK] --summary S --if-version N --session ID [--worktree PATH] [--key KEY]
+  bk check list [TASK] [--work ID] | check show CR-... | check recover [TASK]
+  bk check run [TASK] (--check KEY | --all) [--session ID]
+  bk evidence show SHA256 [--lines N]
+  bk review show ID [--session ID]
+  bk review finding add ID --severity S (--text D | --text-file F) [--req R] --session ID
+  bk review finding resolve --finding F-... --artifact ID --resolution R (--text D | --text-file F) [--session ID]
+  bk review approve ID --note N --if-version N --session ID [--key KEY]
+  bk review reject ID --note N --if-version N --session ID [--key KEY]
+  bk message send --to SESSION (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]
+  bk inbox --session ID [--limit N] [--cursor C]
+  bk inbox show MESSAGE --session ID
+  bk inbox ack MESSAGE --session ID
 Default output is short plain text. No JSON or long logs.`;
 
 const ALLOWED = new Set([
@@ -140,21 +140,17 @@ export function parseCliArgs(argv: string[]): Parsed {
     const flag = arg.slice(2);
     if (BOOLEAN_FLAGS.has(flag)) {
       if (bools.has(flag)) {
-        throw new MeldrailError("USAGE", `Duplicate flag --${flag}`, 2);
+        throw new BitDeskError("USAGE", `Duplicate flag --${flag}`, 2);
       }
       bools.add(flag);
       continue;
     }
     if (!ALLOWED.has(flag) || flags.has(flag)) {
-      throw new MeldrailError(
-        "USAGE",
-        `Unknown or duplicate flag --${flag}`,
-        2,
-      );
+      throw new BitDeskError("USAGE", `Unknown or duplicate flag --${flag}`, 2);
     }
     const value = argv[i + 1];
     if (value === undefined || value.startsWith("--")) {
-      throw new MeldrailError("USAGE", `Missing value for --${flag}`, 2);
+      throw new BitDeskError("USAGE", `Missing value for --${flag}`, 2);
     }
     flags.set(flag, value);
     i++;
@@ -163,22 +159,22 @@ export function parseCliArgs(argv: string[]): Parsed {
 }
 
 function usage(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new MeldrailError("USAGE", message, 2);
+  if (!condition) throw new BitDeskError("USAGE", message, 2);
 }
 
 function get(flags: Map<string, string>, name: string): string {
   const value = flags.get(name);
   if (value === undefined)
-    throw new MeldrailError("USAGE", `Missing --${name}`, 2);
+    throw new BitDeskError("USAGE", `Missing --${name}`, 2);
   return value;
 }
 
 function sid(flags: Map<string, string>): string {
-  const id = flags.get("session") ?? process.env.MELDRAIL_SESSION;
+  const id = flags.get("session") ?? process.env.BITDESK_SESSION;
   if (!id)
-    throw new MeldrailError(
+    throw new BitDeskError(
       "SESSION_REQUIRED",
-      "Pass --session ID or MELDRAIL_SESSION",
+      "Pass --session ID or BITDESK_SESSION",
       6,
     );
   return id;
@@ -188,7 +184,7 @@ function chooseTask(words: string[], flags: Map<string, string>): string {
   const positional = words[2];
   const named = flags.get("task");
   if (positional && named)
-    throw new MeldrailError(
+    throw new BitDeskError(
       "USAGE",
       "Provide task ID either as positional or --task, not both",
       2,
@@ -223,7 +219,7 @@ function verifyFlags(
 }
 
 function actorSession(flags: Map<string, string>): string {
-  return flags.get("session") ?? process.env.MELDRAIL_SESSION ?? "S-operator";
+  return flags.get("session") ?? process.env.BITDESK_SESSION ?? "S-operator";
 }
 
 export function dispatch(args: string[], envHome?: string): string {
@@ -232,7 +228,7 @@ export function dispatch(args: string[], envHome?: string): string {
   if (!group || group === "help" || group === "--help") return HELP.trimEnd();
   if (group === "version" && !action) {
     verifyFlags(p, [], 1);
-    return `meldrail v0.1.0 schema=${SCHEMA_VERSION}`;
+    return `bk v0.1.0 schema=${SCHEMA_VERSION}`;
   }
 
   const home = envHome ?? p.flags.get("home");
@@ -286,21 +282,21 @@ export function dispatch(args: string[], envHome?: string): string {
       verifyFlags(p, [], 1);
       const d = engine.doctorDetailed();
       if (d.integrity !== "ok" || d.foreignKeyErrors > 0) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "SCHEMA_MISMATCH",
           `schema=${d.schema} integrity=${d.integrity} fks=${d.foreignKeyErrors}`,
           9,
         );
       }
       if (d.objectsMissingOrCorrupt > 0) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "IO_FAILURE",
           `objects=${d.objectsValid}/${d.objectsTotal} missing_or_corrupt=${d.objectsMissingOrCorrupt}`,
           8,
         );
       }
       if (d.reposInvalid > 0) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "GIT_ERROR",
           `repos=${d.reposValid}/${d.reposTotal} invalid=${d.reposInvalid}`,
           8,
@@ -312,7 +308,7 @@ export function dispatch(args: string[], envHome?: string): string {
         const issues: string[] = [];
         if (!d.permsOk) issues.push(`perms=${d.permIssues.join(",")}`);
         if (d.staleRuns > 0) issues.push(`stale_runs=${d.staleRuns}`);
-        return `${line1}\nWARN ${preview(issues.join(" "), 160)}\nNEXT meldrail check recover`;
+        return `${line1}\nWARN ${preview(issues.join(" "), 160)}\nNEXT bk check recover`;
       }
       return line1;
     }
@@ -555,7 +551,7 @@ export function dispatch(args: string[], envHome?: string): string {
         }
         if (r.task.paused === 1) {
           if (r.role === "operator") {
-            return `${head}\nWAIT task is paused\nNEXT meldrail task resume ${r.task.id} --if-version ${r.task.version} --reason "..."`;
+            return `${head}\nWAIT task is paused\nNEXT bk task resume ${r.task.id} --if-version ${r.task.version} --reason "..."`;
           }
           return `${head}\nWAIT task is paused by operator\nDO wait for 'task resume'`;
         }
@@ -566,7 +562,7 @@ export function dispatch(args: string[], envHome?: string): string {
             r.role === "planner" ||
             r.role === "operator"
           ) {
-            return `${head}\nDRAFT contract=${d.id} version=${d.version} status=editing\nDO finish contract revision and seal\nNEXT meldrail contract seal ${r.task.id} --if-draft-version ${d.version} --if-version ${r.task.version} --session ${r.sessionId}`;
+            return `${head}\nDRAFT contract=${d.id} version=${d.version} status=editing\nDO finish contract revision and seal\nNEXT bk contract seal ${r.task.id} --if-draft-version ${d.version} --if-version ${r.task.version} --session ${r.sessionId}`;
           }
           return `${head}\nDRAFT contract=${d.id} version=${d.version} status=editing\nWAIT for contract revision draft to be sealed`;
         }
@@ -576,13 +572,13 @@ export function dispatch(args: string[], envHome?: string): string {
             r.role === "planner" ||
             r.role === "operator"
           ) {
-            return `${head}\nDO start/edit contract draft, add reqs and checks, then seal\nNEXT meldrail contract show ${r.task.id}`;
+            return `${head}\nDO start/edit contract draft, add reqs and checks, then seal\nNEXT bk contract show ${r.task.id}`;
           }
           return `${head}\nWAIT for sealed contract before work begins`;
         }
         if (r.task.stage === "researching") {
           if (r.role === "explorer" || r.role === "operator") {
-            return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"} draft=${ctx.activeResearchDraft?.id ?? "none"}\nDO gather findings with 'research add' and submit\nNEXT meldrail research submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+            return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"} draft=${ctx.activeResearchDraft?.id ?? "none"}\nDO gather findings with 'research add' and submit\nNEXT bk research submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
           }
           return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT for explorer research submission`;
         }
@@ -597,14 +593,14 @@ export function dispatch(args: string[], envHome?: string): string {
                     .join(",") || "-"
                 }`
               : "DO add plan steps covering all mandatory reqs, then submit";
-            return `${head}\n${line2}\n${line3}\nNEXT meldrail plan submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+            return `${head}\n${line2}\n${line3}\nNEXT bk plan submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
           }
           return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT for planner plan submission`;
         }
         if (r.task.stage === "plan_review") {
           const planId = ctx.latestPlan?.id ?? "-";
           if (r.role === "judge" || r.role === "operator") {
-            return `${head}\nREAD plan=${planId} contract=${r.task.current_contract_id ?? "-"}\nDO review plan and approve or reject\nNEXT meldrail review show ${planId} --session ${r.sessionId}`;
+            return `${head}\nREAD plan=${planId} contract=${r.task.current_contract_id ?? "-"}\nDO review plan and approve or reject\nNEXT bk review show ${planId} --session ${r.sessionId}`;
           }
           return `${head}\nREAD plan=${planId}\nWAIT for judge plan review`;
         }
@@ -619,7 +615,7 @@ export function dispatch(args: string[], envHome?: string): string {
                       .map((f) => f.id)
                       .join(",")}`
                   : "";
-              return `${head}\n${line2}\nFIX check ${ctx.failedRun.check_key} (${ctx.failedRun.id}) status=${ctx.failedRun.status}${suffix}\nNEXT meldrail work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+              return `${head}\n${line2}\nFIX check ${ctx.failedRun.check_key} (${ctx.failedRun.id}) status=${ctx.failedRun.status}${suffix}\nNEXT bk work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
             }
             if (ctx.latestRejectWorkReview) {
               const fids =
@@ -627,9 +623,9 @@ export function dispatch(args: string[], envHome?: string): string {
                   .slice(0, 3)
                   .map((f) => f.id)
                   .join(",") || "-";
-              return `${head}\n${line2}\nFIX review=${ctx.latestRejectWorkReview.id} findings=${fids}\nNEXT meldrail work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+              return `${head}\n${line2}\nFIX review=${ctx.latestRejectWorkReview.id} findings=${fids}\nNEXT bk work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
             }
-            return `${head}\n${line2}\nDO implement changes, commit clean tree, and submit work\nNEXT meldrail work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
+            return `${head}\n${line2}\nDO implement changes, commit clean tree, and submit work\nNEXT bk work submit ${r.task.id} --summary "..." --if-version ${r.task.version} --session ${r.sessionId}`;
           }
           return `${head}\nCONTRACT ${r.task.current_contract_id ?? "-"}\nWAIT for builder work submission`;
         }
@@ -646,21 +642,21 @@ export function dispatch(args: string[], envHome?: string): string {
             r.role === "operator"
           ) {
             if (ctx.staleRuns > 0) {
-              return `${head}\nCHECK stale_runs=${ctx.staleRuns} pending=${pending}\nNEXT meldrail check recover ${r.task.id}`;
+              return `${head}\nCHECK stale_runs=${ctx.staleRuns} pending=${pending}\nNEXT bk check recover ${r.task.id}`;
             }
-            return `${head}\nCHECK mandatory=${ctx.mandatoryPassed}/${ctx.mandatoryTotal} pending=${pending}\nNEXT meldrail check run ${r.task.id} --all --session ${r.sessionId}`;
+            return `${head}\nCHECK mandatory=${ctx.mandatoryPassed}/${ctx.mandatoryTotal} pending=${pending}\nNEXT bk check run ${r.task.id} --all --session ${r.sessionId}`;
           }
           return `${head}\nCHECK mandatory=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nWAIT for verification checks`;
         }
         if (r.task.stage === "work_review") {
           if (r.role === "judge" || r.role === "operator") {
-            return `${head}\nREAD work=${r.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nDO review work and approve or reject\nNEXT meldrail review show ${r.task.current_work_id ?? ""} --session ${r.sessionId}`;
+            return `${head}\nREAD work=${r.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nDO review work and approve or reject\nNEXT bk review show ${r.task.current_work_id ?? ""} --session ${r.sessionId}`;
           }
           return `${head}\nREAD work=${r.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nWAIT for judge work review`;
         }
         if (r.task.stage === "verified") {
           if (r.role === "operator") {
-            return `${head}\nDO deliver verified work=${r.task.current_work_id ?? "-"}\nNEXT meldrail task deliver ${r.task.id} --kind handoff --ref ... --note "..." --if-version ${r.task.version}`;
+            return `${head}\nDO deliver verified work=${r.task.current_work_id ?? "-"}\nNEXT bk task deliver ${r.task.id} --kind handoff --ref ... --note "..." --if-version ${r.task.version}`;
           }
           return `${head}\nWAIT for operator 'task deliver ${r.task.id} --kind handoff --ref ... --note ... --if-version ${r.task.version}'`;
         }
@@ -694,10 +690,10 @@ export function dispatch(args: string[], envHome?: string): string {
         );
         const revise = p.bools.has("revise");
         if (revise && !p.flags.has("if-version")) {
-          throw new MeldrailError("USAGE", "--revise requires --if-version", 2);
+          throw new BitDeskError("USAGE", "--revise requires --if-version", 2);
         }
         if (!revise && p.flags.has("if-version")) {
-          throw new MeldrailError("USAGE", "--if-version requires --revise", 2);
+          throw new BitDeskError("USAGE", "--if-version requires --revise", 2);
         }
         const waive = p.flags.get("waive-research");
         const r = engine.startContractDraft({
@@ -753,7 +749,7 @@ export function dispatch(args: string[], envHome?: string): string {
       const positionalTask = p.words[3];
       const namedTask = p.flags.get("task");
       if (positionalTask && namedTask) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "USAGE",
           "Provide task ID either as positional or --task, not both",
           2,
@@ -1027,7 +1023,7 @@ export function dispatch(args: string[], envHome?: string): string {
         const positionalTask = p.words[3];
         const namedTask = p.flags.get("task");
         if (positionalTask && namedTask) {
-          throw new MeldrailError(
+          throw new BitDeskError(
             "USAGE",
             "Provide task ID either as positional or --task, not both",
             2,
@@ -1155,7 +1151,7 @@ export function dispatch(args: string[], envHome?: string): string {
         return `OK recovered=${count}`;
       }
       if (action === "run") {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "INTERNAL",
           "Use async CLI entrypoint for 'check run'",
           9,
@@ -1178,8 +1174,7 @@ export function dispatch(args: string[], envHome?: string): string {
     if (group === "review") {
       if (action === "show") {
         verifyFlags(p, ["session"], 3);
-        const sessionId =
-          p.flags.get("session") ?? process.env.MELDRAIL_SESSION;
+        const sessionId = p.flags.get("session") ?? process.env.BITDESK_SESSION;
         const r = engine.reviewShow({
           artifactId: p.words[2]!,
           ...(sessionId === undefined ? {} : { sessionId }),
@@ -1309,7 +1304,7 @@ export function dispatch(args: string[], envHome?: string): string {
       }
     }
 
-    throw new MeldrailError("USAGE", "Unknown command; run 'meldrail help'", 2);
+    throw new BitDeskError("USAGE", "Unknown command; run 'bk help'", 2);
   } finally {
     store.close();
   }
@@ -1342,7 +1337,7 @@ export async function dispatchAsync(
           session: sessionId,
         });
         if (res.mode !== "all") {
-          throw new MeldrailError("INTERNAL", "Unexpected check result", 9);
+          throw new BitDeskError("INTERNAL", "Unexpected check result", 9);
         }
         return `OK checks=${res.total} passed=${res.passed} failed=${res.failed} stage=${res.task.stage}`;
       }
@@ -1352,7 +1347,7 @@ export async function dispatchAsync(
         session: sessionId,
       });
       if (res.mode !== "single") {
-        throw new MeldrailError("INTERNAL", "Unexpected check result", 9);
+        throw new BitDeskError("INTERNAL", "Unexpected check result", 9);
       }
       return `OK check=${res.run.id} key=${res.check.check_key} status=${res.run.status} exit=${res.run.exit_code ?? "-"} stage=${res.task.stage}`;
     } finally {
@@ -1369,7 +1364,7 @@ if (import.meta.main) {
     const failure = classify(error);
     console.error(`ERR ${failure.code} ${preview(failure.message, 180)}`);
     if (failure.next) console.error(`NEXT ${failure.next}`);
-    if (process.env.MELDRAIL_DEBUG === "1") console.error(error);
+    if (process.env.BITDESK_DEBUG === "1") console.error(error);
     process.exitCode = failure.exitCode;
   }
 }

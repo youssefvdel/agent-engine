@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { dispatch, dispatchAsync } from "../src/cli.ts";
 import { OPERATOR_SESSION, Store } from "../src/db.ts";
 import { Engine } from "../src/engine.ts";
-import { MeldrailError, type ErrorCode } from "../src/errors.ts";
+import { BitDeskError, type ErrorCode } from "../src/errors.ts";
 import type { Role } from "../src/validation.ts";
 
 type Fixture = {
@@ -19,7 +19,7 @@ type Fixture = {
 const created: Fixture[] = [];
 
 function createFixture(): Fixture {
-  const root = mkdtempSync(join(tmpdir(), "meldrail-feature-"));
+  const root = mkdtempSync(join(tmpdir(), "bitdesk-feature-"));
   const home = join(root, "state");
   const repo = join(root, "repo");
   mkdirSync(repo);
@@ -57,7 +57,7 @@ function errorCode(fn: () => unknown, code: ErrorCode): void {
     fn();
     throw new Error(`Expected ${code}, but operation succeeded`);
   } catch (error) {
-    if (!(error instanceof MeldrailError)) throw error;
+    if (!(error instanceof BitDeskError)) throw error;
     expect(error.code).toBe(code);
   }
 }

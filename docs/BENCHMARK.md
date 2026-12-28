@@ -1,6 +1,6 @@
-# Meldrail Benchmark (Reproducible Measurement)
+# BitDesk Benchmark (Reproducible Measurement)
 
-Last run: `2026-12-28T04:28:36.779Z` using `dist/meldrail` (`compiled`) on `linux/x64` with **Bun 1.5.0** (SQLite WAL on local Linux disk).
+Last run: `2026-12-28T04:28:36.779Z` using `dist/bk` (`compiled`) on `linux/x64` with **Bun 1.5.0** (SQLite WAL on local Linux disk).
 
 ## 1. Reproducible command
 
@@ -16,11 +16,11 @@ Last run: `2026-12-28T04:28:36.779Z` using `dist/meldrail` (`compiled`) on `linu
 
 - **Token formula:** `est_tokens = Math.ceil(bytes / 4) for UTF-8 bytes (and Math.ceil(chars / 4) reported where distinct; ASCII CLI output has bytes === chars)`.
 - **Baseline (read-only):** Reads `~/Projects/agent-design/task/*.yaml`, `~/Projects/agent-design/task/*.md`, and `~/.config/opencode/agents/{orchestrator,explorer,planner,builder,judge}.md` without modifying them or reading `service.json`/`cli.json`.
-- **Meldrail live run:** Spawns the compiled `dist/meldrail` binary in an isolated temp `MELDRAIL_HOME` and fresh temp Git repository covering (a) full patch-lane lifecycle, (b) full feature-lane lifecycle with plan rejection + work rejection + finding resolution + repair, (c) 7 adversarial defect-gate tests, and (d) cold + 14 warm latency iterations per command.
+- **BitDesk live run:** Spawns the compiled `dist/bk` binary in an isolated temp `BITDESK_HOME` and fresh temp Git repository covering (a) full patch-lane lifecycle, (b) full feature-lane lifecycle with plan rejection + work rejection + finding resolution + repair, (c) 7 adversarial defect-gate tests, and (d) cold + 14 warm latency iterations per command.
 
-## 3. Side-by-side comparison: Baseline YAML vs Meldrail CLI
+## 3. Side-by-side comparison: Baseline YAML vs BitDesk CLI
 
-| Metric | Baseline YAML (`agent-design`) | Meldrail Patch Lane | Meldrail Feature Lane (incl. 2 rejections) |
+| Metric | Baseline YAML (`agent-design`) | BitDesk Patch Lane | BitDesk Feature Lane (incl. 2 rejections) |
 |---|---:|---:|---:|
 | Coordination payload bytes | 112,523 B (7 core YAMLs) / 364,419 B (all task files) | 1,926 B (98.3% smaller vs 7-YAML) | 3,974 B (96.5% smaller vs 7-YAML) |
 | Estimated payload tokens (`bytes/4`) | ~28,131 tok (core) / ~91,105 tok (all) | ~482 tok (22 CLI calls) | ~994 tok (38 CLI calls) |
@@ -59,11 +59,11 @@ Last run: `2026-12-28T04:28:36.779Z` using `dist/meldrail` (`compiled`) on `linu
 
 | Command | Cold (ms) | Warm median (ms) | Warm p95 (ms) | Warm max (ms) | Output bytes |
 |---|---:|---:|---:|---:|---:|
-| `meldrail version` | 18.3 | 21.3 | 23.8 | 23.8 | 24 B |
-| `meldrail task show` | 25.5 | 23.0 | 26.2 | 26.2 | 150 B |
-| `meldrail task next` | 24.4 | 24.4 | 27.1 | 27.1 | 101 B |
-| `meldrail inbox` | 21.7 | 23.3 | 26.2 | 26.2 | 11 B |
-| `meldrail doctor` | 30.3 | 29.0 | 31.1 | 31.1 | 74 B |
+| `bk version` | 18.3 | 21.3 | 23.8 | 23.8 | 24 B |
+| `bk task show` | 25.5 | 23.0 | 26.2 | 26.2 | 150 B |
+| `bk task next` | 24.4 | 24.4 | 27.1 | 27.1 | 101 B |
+| `bk inbox` | 21.7 | 23.3 | 26.2 | 26.2 | 11 B |
+| `bk doctor` | 30.3 | 29.0 | 31.1 | 31.1 | 74 B |
 
 ## 5. Enforced adversarial defect gates
 
@@ -80,7 +80,7 @@ Result: **8/8 (100%)** invalid mutations blocked cleanly with nonzero exit codes
 | stale snapshot on review approve | `STALE_SNAPSHOT` | BLOCKED | 5 | `ERR STALE_SNAPSHOT Repository HEAD (c682178665cd4e4e250de33ef749f2422d1c9557) no longer matches snapshot fe5cadc5398147d3a5502b573b3cd0b47aeed366` |
 | concurrent task assign race (2 processes) | `VERSION_CONFLICT|ROLE_TAKEN` | BLOCKED | 5 | `winners=1; loser=ERR VERSION_CONFLICT task=T-e127ae36955ab12cf0f1 expected=0 actual=1` |
 
-## 6. Documented baseline failures vs Meldrail guarantees
+## 6. Documented baseline failures vs BitDesk guarantees
 
 - review-plan.yaml passed (verdict: pass) with 4 open findings including FIND-3 (weak keyword-grep ACC-4/ACC-5) and FIND-4 (grep -c >= 0 tautology).
 - review-work.yaml passed (verdict: pass) with 4 open minor findings (stale journal commit hashes, PLAN-5 prose cap drift 30L/1500B vs 70L/8000B, unresolved CHECK-3 tautology) and no mandatory resolution gate.
@@ -89,7 +89,7 @@ Result: **8/8 (100%)** invalid mutations blocked cleanly with nonzero exit codes
 
 ## 7. Honest limitations
 
-- **Synthetic repo & commands:** The live workflows run inside a temporary Git repository with lightweight check commands (`grep`), so check execution time reflects Meldrail + Git worktree overhead rather than heavy project test suites.
+- **Synthetic repo & commands:** The live workflows run inside a temporary Git repository with lightweight check commands (`grep`), so check execution time reflects BitDesk + Git worktree overhead rather than heavy project test suites.
 - **CLI micro-latency vs LLM multi-turn token cost:** This benchmark measures exact CLI response bytes/tokens and deterministic state-gate enforcement, not live multi-turn LLM reasoning token spend across external model APIs.
-- **Token count approximation:** Exact provider tokenizer counts vary by model family; `Math.ceil(bytes / 4)` is used consistently as an explicit estimator for both baseline YAML/Markdown and Meldrail ASCII plain-text outputs.
+- **Token count approximation:** Exact provider tokenizer counts vary by model family; `Math.ceil(bytes / 4)` is used consistently as an explicit estimator for both baseline YAML/Markdown and BitDesk ASCII plain-text outputs.
 - **Cooperative local trust:** As documented in `README.md` and `docs/SECURITY_RECOVERY.md`, same-user OS processes share SQLite access until a protected daemon/sandbox exists.

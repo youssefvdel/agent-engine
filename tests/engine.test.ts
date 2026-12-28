@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store, digest, makeId, utc } from "../src/db.ts";
 import { Engine } from "../src/engine.ts";
-import { MeldrailError, classify, type ErrorCode } from "../src/errors.ts";
+import { BitDeskError, classify, type ErrorCode } from "../src/errors.ts";
 import { dispatch, parseCliArgs } from "../src/cli.ts";
 import { INITIAL_SCHEMA, SCHEMA_VERSION } from "../src/migrations.ts";
 
@@ -26,12 +26,12 @@ type Fixture = {
 const created: Fixture[] = [];
 
 function createFixture(): Fixture {
-  const root = mkdtempSync(join(tmpdir(), "meldrail-test-"));
+  const root = mkdtempSync(join(tmpdir(), "bitdesk-test-"));
   const home = join(root, "private-state");
   const repo = join(root, "sample-repo");
   mkdirSync(repo);
   execFileSync("git", ["init", "-q", repo]);
-  execFileSync("git", ["-C", repo, "config", "user.name", "Meldrail Test"]);
+  execFileSync("git", ["-C", repo, "config", "user.name", "BitDesk Test"]);
   execFileSync("git", [
     "-C",
     repo,
@@ -89,7 +89,7 @@ function errorCode(call: () => unknown, code: ErrorCode): void {
     call();
     throw new Error(`Expected ${code}, but operation succeeded`);
   } catch (error) {
-    if (!(error instanceof MeldrailError)) throw error;
+    if (!(error instanceof BitDeskError)) throw error;
     expect(error.code).toBe(code);
   }
 }
@@ -379,7 +379,7 @@ test("CLI output is compact plain text and does not leak JSON", () => {
   );
   expect(project).toStartWith("OK project=");
   const version = dispatch(["version"], f.home);
-  expect(version).toBe(`meldrail v0.1.0 schema=${SCHEMA_VERSION}`);
+  expect(version).toBe(`bk v0.1.0 schema=${SCHEMA_VERSION}`);
   const agent = dispatch(
     ["agent", "register", "--name", "CLI builder", "--provider", "test"],
     f.home,
@@ -761,11 +761,11 @@ test("v1 migration triggers block edits to immutable messages and entity identit
 });
 
 test("v1 database migrates cleanly to v2 with online backup and preserves data", () => {
-  const root = mkdtempSync(join(tmpdir(), "meldrail-migrate-"));
+  const root = mkdtempSync(join(tmpdir(), "bitdesk-migrate-"));
   try {
     const home = join(root, "state");
     mkdirSync(home, { recursive: true, mode: 0o700 });
-    const dbPath = join(home, "meldrail.sqlite");
+    const dbPath = join(home, "bitdesk.sqlite");
     const db = new Database(dbPath, { create: true });
     db.exec("PRAGMA journal_mode=WAL");
     db.exec("PRAGMA foreign_keys=ON");
@@ -799,7 +799,7 @@ test("v1 database migrates cleanly to v2 with online backup and preserves data",
     expect(out).toBe("OK schema=3 from=1 applied=2");
     const files = readdirSync(home);
     expect(
-      files.some((name) => name.startsWith("meldrail.sqlite.bak-v1-")),
+      files.some((name) => name.startsWith("bitdesk.sqlite.bak-v1-")),
     ).toBe(true);
 
     const store = new Store({ home });

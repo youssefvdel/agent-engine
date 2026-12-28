@@ -16,7 +16,7 @@ import {
   utc,
   type Store,
 } from "./db.ts";
-import { MeldrailError, ensure } from "./errors.ts";
+import { BitDeskError, ensure } from "./errors.ts";
 import type { ObjectRow } from "./model.ts";
 import { nonnegativeInteger, sha256Hex } from "./validation.ts";
 
@@ -41,7 +41,7 @@ export function resolveObjectFile(homeDir: string, relPath: string): string {
   const base = resolve(homeDir);
   const full = resolve(base, relPath);
   if (full !== base && !full.startsWith(base + sep)) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Object path escapes home directory: ${relPath}`,
       8,
@@ -99,7 +99,7 @@ export function writeObjectBlob(
     } catch {
       // Ignore cleanup error.
     }
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Failed to write object blob ${sha.slice(0, 12)}`,
       8,
@@ -154,14 +154,14 @@ export function verifyObjectFile(homeDir: string, row: ObjectRow): Buffer {
   try {
     st = statSync(file);
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Missing object blob ${row.sha256.slice(0, 12)}`,
       8,
     );
   }
   if (!st.isFile()) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Corrupt object entry ${row.sha256.slice(0, 12)}`,
       8,
@@ -171,14 +171,14 @@ export function verifyObjectFile(homeDir: string, row: ObjectRow): Buffer {
   try {
     buf = readFileSync(file);
   } catch {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Unreadable object blob ${row.sha256.slice(0, 12)}`,
       8,
     );
   }
   if (buf.byteLength !== row.byte_size || sha256Bytes(buf) !== row.sha256) {
-    throw new MeldrailError(
+    throw new BitDeskError(
       "IO_FAILURE",
       `Object checksum mismatch for ${row.sha256.slice(0, 12)}`,
       8,

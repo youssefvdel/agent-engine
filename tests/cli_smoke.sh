@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-EXE="${1:-$ROOT/dist/meldrail}"
+EXE="${1:-$ROOT/dist/bk}"
 [[ -x "$EXE" ]] || { echo "missing compiled binary: $EXE" >&2; exit 1; }
-TEMP="$(mktemp -d /tmp/meldrail-cli-e2e.XXXXXX)"
+TEMP="$(mktemp -d /tmp/bitdesk-cli-e2e.XXXXXX)"
 trap 'rm -rf "$TEMP"' EXIT
-export MELDRAIL_HOME="$TEMP/state"
+export BITDESK_HOME="$TEMP/state"
 mkdir "$TEMP/repo"
 git init -q "$TEMP/repo"
 git -C "$TEMP/repo" config user.name "CLI Test"
@@ -64,7 +64,7 @@ LOSER_CODE="$(( C1 == 0 ? C2 : C1 ))"
   cat "$TEMP/"{one,two}.{out,err} >&2
   exit 1
 }
-[[ "$(sqlite3 "$MELDRAIL_HOME/meldrail.sqlite" "SELECT count(*) FROM assignments WHERE task_id='$TASK2' AND role='builder' AND status='offered';")" == 1 ]]
+[[ "$(sqlite3 "$BITDESK_HOME/bitdesk.sqlite" "SELECT count(*) FROM assignments WHERE task_id='$TASK2' AND role='builder' AND status='offered';")" == 1 ]]
 echo "PASS concurrency: exactly one assignment wins (loser exit=$LOSER_CODE)"
 
 # Competing duplicate sends with the same key are a single durable message.
@@ -75,8 +75,8 @@ P2=$!
 wait "$P1"
 wait "$P2"
 diff "$TEMP/a.out" "$TEMP/b.out"
-[[ "$(sqlite3 "$MELDRAIL_HOME/meldrail.sqlite" "SELECT count(*) FROM messages WHERE idempotency_key='race-key';")" == 1 ]]
-[[ "$(sqlite3 "$MELDRAIL_HOME/meldrail.sqlite" "SELECT count(*) FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.idempotency_key='race-key';")" == 1 ]]
+[[ "$(sqlite3 "$BITDESK_HOME/bitdesk.sqlite" "SELECT count(*) FROM messages WHERE idempotency_key='race-key';")" == 1 ]]
+[[ "$(sqlite3 "$BITDESK_HOME/bitdesk.sqlite" "SELECT count(*) FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.idempotency_key='race-key';")" == 1 ]]
 echo "PASS concurrency: duplicate sends produce one message and one delivery"
 
 # Lifecycle and migrate commands via compiled binary.
@@ -180,13 +180,13 @@ BACKUP_OUT="$("$EXE" backup --out "$TEMP/backup-smoke")"
 [[ "$BACKUP_OUT" == *"OK backup=$TEMP/backup-smoke schema=3"* ]]
 RESTORE_HOME="$TEMP/restored-home"
 [[ "$("$EXE" init --home "$RESTORE_HOME")" == OK* ]]
-printf 'stale-wal' > "$RESTORE_HOME/meldrail.sqlite-wal"
-printf 'stale-shm' > "$RESTORE_HOME/meldrail.sqlite-shm"
+printf 'stale-wal' > "$RESTORE_HOME/bitdesk.sqlite-wal"
+printf 'stale-shm' > "$RESTORE_HOME/bitdesk.sqlite-shm"
 if "$EXE" restore "$TEMP/backup-smoke" --home "$RESTORE_HOME" > "$TEMP/restore-fail.out" 2>&1; then
   echo "unexpected success for unforced restore over existing DB" >&2; exit 1
 fi
 [[ "$("$EXE" restore "$TEMP/backup-smoke" --force --home "$RESTORE_HOME")" == "OK restored=$RESTORE_HOME schema=3"* ]]
-[[ ! -e "$RESTORE_HOME/meldrail.sqlite-wal" && ! -e "$RESTORE_HOME/meldrail.sqlite-shm" ]]
+[[ ! -e "$RESTORE_HOME/bitdesk.sqlite-wal" && ! -e "$RESTORE_HOME/bitdesk.sqlite-shm" ]]
 DOC_RESTORED="$("$EXE" doctor --home "$RESTORE_HOME")"
 [[ "$DOC_RESTORED" == "$DOC_ORIG" ]]
 [[ "$("$EXE" task show "$TASK_FEAT" --home "$RESTORE_HOME")" == *"stage=delivered"* ]]

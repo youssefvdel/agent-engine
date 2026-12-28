@@ -4,7 +4,7 @@ import {
   runSingleCheck,
 } from "./checks.ts";
 import { Store, OPERATOR_SESSION, digest, makeId, utc } from "./db.ts";
-import { MeldrailError, ensure } from "./errors.ts";
+import { BitDeskError, ensure } from "./errors.ts";
 import {
   getTaskNextContext,
   planShow,
@@ -83,7 +83,7 @@ import {
 function parseNumericCursor(cursor: string | undefined, label: string): number {
   if (cursor === undefined) return 0;
   if (!/^[1-9][0-9]*$/.test(cursor)) {
-    throw new MeldrailError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
+    throw new BitDeskError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
   }
   return nonnegativeInteger(cursor, `${label} cursor`);
 }
@@ -95,12 +95,12 @@ function parseCompositeCursor(
   if (cursor === undefined) return null;
   const idx = cursor.indexOf("|");
   if (idx <= 0 || idx === cursor.length - 1) {
-    throw new MeldrailError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
+    throw new BitDeskError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
   }
   const createdAt = cursor.slice(0, idx);
   const id = cursor.slice(idx + 1);
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(createdAt)) {
-    throw new MeldrailError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
+    throw new BitDeskError("INVALID_INPUT", `Invalid ${label} cursor`, 2);
   }
   return { createdAt, id: identifier(id, `${label} cursor id`) };
 }
@@ -250,7 +250,7 @@ export class Engine {
         )
         .get(machine, repo.path);
       if (prior)
-        throw new MeldrailError(
+        throw new BitDeskError(
           "ALREADY_EXISTS",
           `Repository already registered as ${prior.project_id}`,
           4,
@@ -261,7 +261,7 @@ export class Engine {
         )
         .get(machine, repo.gitDir);
       if (priorGit)
-        throw new MeldrailError(
+        throw new BitDeskError(
           "ALREADY_EXISTS",
           `Git repository already registered as ${priorGit.project_id}`,
           4,
@@ -472,7 +472,7 @@ export class Engine {
     this.agent(input.agent);
     const adapter = input.adapter ?? "cli";
     if (!["cli", "opencode", "mcp", "external"].includes(adapter)) {
-      throw new MeldrailError("INVALID_INPUT", "Invalid session adapter", 2);
+      throw new BitDeskError("INVALID_INPUT", "Invalid session adapter", 2);
     }
     const external =
       input.externalRef === undefined
@@ -486,7 +486,7 @@ export class Engine {
           )
           .get(input.agent, adapter, external);
         if (old)
-          throw new MeldrailError(
+          throw new BitDeskError(
             "ALREADY_EXISTS",
             `External session already registered as ${old.id}`,
             4,
@@ -623,7 +623,7 @@ export class Engine {
         "if-draft-version",
       );
       if (draft.version !== expected) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "STALE_DRAFT",
           `draft=${draft.id} expected=${expected} actual=${draft.version}`,
           5,
@@ -762,7 +762,7 @@ export class Engine {
         )
         .get(draft.id, reqKey);
       if (existing) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "ALREADY_EXISTS",
           `Requirement ${reqKey} already exists in draft ${draft.id}`,
           4,
@@ -880,7 +880,7 @@ export class Engine {
         )
         .get(draft.id, checkKey);
       if (existing) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "ALREADY_EXISTS",
           `Check ${checkKey} already exists in draft ${draft.id}`,
           4,
@@ -894,7 +894,7 @@ export class Engine {
       const knownReqs = new Set(reqRows.map((r) => r.req_key));
       for (const rk of reqKeys) {
         if (!knownReqs.has(rk)) {
-          throw new MeldrailError(
+          throw new BitDeskError(
             "NOT_FOUND",
             `Unknown requirement key ${rk} in draft ${draft.id}`,
             3,
@@ -1030,7 +1030,7 @@ export class Engine {
           !Array.isArray(rawArgv) ||
           !rawArgv.every((item): item is string => typeof item === "string")
         ) {
-          throw new MeldrailError(
+          throw new BitDeskError(
             "INVALID_INPUT",
             `Check ${c.check_key} argv must be an array of strings`,
             2,
@@ -1039,7 +1039,7 @@ export class Engine {
         const argv = checkArgv(rawArgv);
         const linkedRaw = JSON.parse(c.req_keys_json) as unknown;
         if (!Array.isArray(linkedRaw) || linkedRaw.length === 0) {
-          throw new MeldrailError(
+          throw new BitDeskError(
             "INVALID_INPUT",
             `Check ${c.check_key} has no linked requirements`,
             2,
@@ -1050,7 +1050,7 @@ export class Engine {
         ).sort();
         for (const rk of linked) {
           if (!reqKeySet.has(rk)) {
-            throw new MeldrailError(
+            throw new BitDeskError(
               "INVALID_INPUT",
               `Check ${c.check_key} links unknown requirement ${rk}`,
               2,
@@ -1072,7 +1072,7 @@ export class Engine {
         .filter((r) => r.mandatory === 1 && !coveredMandatory.has(r.req_key))
         .map((r) => r.req_key);
       if (uncovered.length > 0) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "INVALID_INPUT",
           `Mandatory requirements lack mandatory checks: ${uncovered.join(", ")}`,
           2,
@@ -1367,7 +1367,7 @@ export class Engine {
 
   private expectedVersion(task: TaskRow, expected: number): void {
     if (task.version !== expected) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "VERSION_CONFLICT",
         `task=${task.id} expected=${expected} actual=${task.version}`,
         5,
@@ -1419,7 +1419,7 @@ export class Engine {
       this.expireStaleAssignment(task.id, targetRole);
       this.expireStaleForSession(task.id, input.session);
       if (this.liveAssignment(task.id, targetRole)) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "ROLE_TAKEN",
           `Task ${task.id} already has an offered/active ${targetRole}`,
           4,
@@ -1431,7 +1431,7 @@ export class Engine {
         )
         .get(task.id, input.session, targetRole);
       if (otherRole) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "ROLE_DENIED",
           `Session already holds live role ${otherRole.role} on task ${task.id}; start a separate session`,
           6,
@@ -1514,7 +1514,7 @@ export class Engine {
         this.event(task.id, OPERATOR_SESSION, "assignment.expired", {
           assignmentId: item.id,
         });
-        throw new MeldrailError(
+        throw new BitDeskError(
           "LEASE_EXPIRED",
           "Assignment lease expired; ask operator to reassign",
           6,
@@ -1753,7 +1753,7 @@ export class Engine {
             old.target_session_id !== toId ||
             old.kind !== "plain"
           ) {
-            throw new MeldrailError(
+            throw new BitDeskError(
               "IDEMPOTENCY_CONFLICT",
               "Key already used for different message content",
               5,

@@ -1,5 +1,5 @@
 import { OPERATOR_SESSION, digest, makeId, utc, type Store } from "./db.ts";
-import { MeldrailError, ensure } from "./errors.ts";
+import { BitDeskError, ensure } from "./errors.ts";
 import type {
   AcceptanceCheckRow,
   ArtifactRow,
@@ -251,7 +251,7 @@ export function researchAdd(
     let draft = findActiveResearchDraft(store, task.id);
     if (!draft) {
       if (expectedDraftVer !== undefined && expectedDraftVer !== 0) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "STALE_DRAFT",
           `No active research draft yet; expected=${expectedDraftVer} actual=0`,
           5,
@@ -290,7 +290,7 @@ export function researchAdd(
         expectedDraftVer !== undefined &&
         draft.version !== expectedDraftVer
       ) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "STALE_DRAFT",
           `draft=${draft.id} expected=${expectedDraftVer} actual=${draft.version}`,
           5,
@@ -304,7 +304,7 @@ export function researchAdd(
       )
       .get(draft.id, itemKey);
     if (existing) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "ALREADY_EXISTS",
         `Research item ${itemKey} already exists in draft ${draft.id}`,
         4,
@@ -400,7 +400,7 @@ export function researchSubmit(
       4,
     );
     if (task.version !== expectedVer) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "VERSION_CONFLICT",
         `task=${task.id} expected=${expectedVer} actual=${task.version}`,
         5,
@@ -427,7 +427,7 @@ export function researchSubmit(
       5,
     );
     if (expectedDraftVer !== undefined && draft.version !== expectedDraftVer) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "STALE_DRAFT",
         `draft=${draft.id} expected=${expectedDraftVer} actual=${draft.version}`,
         5,
@@ -630,7 +630,7 @@ export function planStepAdd(
     let draft = findActivePlanDraft(store, task.id);
     if (!draft) {
       if (expectedDraftVer !== undefined && expectedDraftVer !== 0) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "STALE_DRAFT",
           `No active plan draft yet; expected=${expectedDraftVer} actual=0`,
           5,
@@ -669,7 +669,7 @@ export function planStepAdd(
         expectedDraftVer !== undefined &&
         draft.version !== expectedDraftVer
       ) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "STALE_DRAFT",
           `draft=${draft.id} expected=${expectedDraftVer} actual=${draft.version}`,
           5,
@@ -683,7 +683,7 @@ export function planStepAdd(
       )
       .get(draft.id, stepKey);
     if (existing) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "ALREADY_EXISTS",
         `Plan step ${stepKey} already exists in draft ${draft.id}`,
         4,
@@ -837,7 +837,7 @@ export function planSubmit(
       4,
     );
     if (task.version !== expectedVer) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "VERSION_CONFLICT",
         `task=${task.id} expected=${expectedVer} actual=${task.version}`,
         5,
@@ -864,7 +864,7 @@ export function planSubmit(
       5,
     );
     if (expectedDraftVer !== undefined && draft.version !== expectedDraftVer) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "STALE_DRAFT",
         `draft=${draft.id} expected=${expectedDraftVer} actual=${draft.version}`,
         5,
@@ -895,7 +895,7 @@ export function planSubmit(
     const parsedSteps = steps.map((s) => {
       const raw: unknown = JSON.parse(s.req_keys_json);
       if (!Array.isArray(raw)) {
-        throw new MeldrailError(
+        throw new BitDeskError(
           "INVALID_INPUT",
           `Plan step ${s.step_key} has invalid requirement list`,
           2,
@@ -922,7 +922,7 @@ export function planSubmit(
       .filter((r) => r.mandatory === 1 && !coveredReqKeys.has(r.req_key))
       .map((r) => r.req_key);
     if (uncoveredMandatory.length > 0) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "INVALID_INPUT",
         `Mandatory contract requirements not covered by plan: ${uncoveredMandatory.join(", ")}`,
         2,
@@ -1198,7 +1198,7 @@ export function reviewFindingResolve(
       )
       .get(finding.id, resolvingArtifact.id);
     if (existing) {
-      throw new MeldrailError(
+      throw new BitDeskError(
         "ALREADY_EXISTS",
         `Finding ${finding.id} already resolved against ${resolvingArtifact.id}`,
         4,

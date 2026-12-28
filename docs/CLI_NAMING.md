@@ -1,7 +1,7 @@
 # CLI Naming Shortlist & Collision Check
 
-Date: 2026-12-28. Current provisional name: **`meldrail`** (binary `dist/meldrail`).
-**Status: No rename has been applied.** Pending user selection and approval.
+Date: 2026-12-28. Selected product name: **`BitDesk`** (CLI binary **`bk`**, `dist/bk`, package `bitdesk`).
+**Status: Rename applied (`meldrail` → `BitDesk` / `bk`).**
 
 ## 1. Selection criteria
 
@@ -44,8 +44,8 @@ Checked on this Linux host (`linux/x64`, Ubuntu):
 | **`bit`** | 3 | **Rejected** | Rejected per `docs/NEXT.md` (`bit.dev` platform collision), plus npm `v1.0.20` (*"A multi-repository git tool"*) and crates.io (`624k` downloads). |
 | **`meldrail`** | 8 | **Current provisional** | Zero collisions on host (`none`), `apt` (`none`), npm (`404`), PyPI (`404`), crates.io (`404`), GitHub user (`404`). Too long for frequent terminal typing; retained until user picks a 3–4 letter final name. |
 
-## 5. Next step (requires user decision)
+## 5. Final selection (applied 2026-12-28)
 
-Once the user selects a final CLI name (recommended: **`taut`**, **`kord`**, or **`vow`**):
-1. Verify trademark/domain clearance if distributing publicly.
-2. Rename CLI binary, `package.json` `bin`, `MELDRAIL_HOME` / `MELDRAIL_SESSION` env vars (with temporary fallback aliases if desired), `adapters/opencode/` tool prefixes, and docs in a dedicated rename commit.
+Selected **`BitDesk`** (2-letter CLI **`bk`**) — zero collisions on host `PATH`, `apt`, npm (`404`), PyPI (`404`), and GitHub user/org (`404`), cleanly expressing an AI-agent task & review desk.
+1. `package.json` `bin`, `dist/bk`, `BITDESK_HOME` / `BITDESK_SESSION` / `BITDESK_BIN`, `adapters/opencode/` (`bk_*` tools), tests, and docs updated.
+2. Public trademark/domain clearance remains to be checked before any external public release.

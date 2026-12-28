@@ -27,7 +27,7 @@ import {
   worktreesDir,
 } from "../src/db.ts";
 import { Engine } from "../src/engine.ts";
-import { MeldrailError, type ErrorCode } from "../src/errors.ts";
+import { BitDeskError, type ErrorCode } from "../src/errors.ts";
 import { SCHEMA_VERSION } from "../src/migrations.ts";
 import {
   readObjectExcerpt,
@@ -53,7 +53,7 @@ type Fixture = {
 const created: Fixture[] = [];
 
 function createFixture(): Fixture {
-  const root = mkdtempSync(join(tmpdir(), "meldrail-recovery-"));
+  const root = mkdtempSync(join(tmpdir(), "bitdesk-recovery-"));
   const home = join(root, "state");
   const repo = join(root, "repo");
   mkdirSync(repo);
@@ -91,16 +91,16 @@ afterEach(() => {
   }
 });
 
-function expectMeldrailError(
+function expectBitDeskError(
   fn: () => unknown,
   code: ErrorCode,
   exitCode?: number,
-): MeldrailError {
+): BitDeskError {
   try {
     fn();
     throw new Error(`Expected ${code}, but operation succeeded`);
   } catch (error) {
-    if (!(error instanceof MeldrailError)) throw error;
+    if (!(error instanceof BitDeskError)) throw error;
     expect(error.code).toBe(code);
     if (exitCode !== undefined) {
       expect(error.exitCode).toBe(exitCode);
@@ -205,9 +205,7 @@ test("backupStore and restoreStore recover DB, machine-id, and objects cleanly",
   expect(backup.machineId).toBe(origMachineId);
   expect(backup.objectCount).toBe(2);
   expect(statSync(backup.dir).mode & 0o777).toBe(0o700);
-  expect(statSync(join(backup.dir, "meldrail.sqlite")).mode & 0o777).toBe(
-    0o600,
-  );
+  expect(statSync(join(backup.dir, "bitdesk.sqlite")).mode & 0o777).toBe(0o600);
   expect(statSync(join(backup.dir, "manifest.json")).mode & 0o777).toBe(0o600);
   expect(statSync(join(backup.dir, "machine-id")).mode & 0o777).toBe(0o600);
 
@@ -253,7 +251,7 @@ test("backupStore refuses non-empty outDir and restoreStore enforces force + cle
   const nonEmptyDir = join(f.root, "non-empty-backup");
   mkdirSync(nonEmptyDir);
   writeFileSync(join(nonEmptyDir, "keep.txt"), "important");
-  expectMeldrailError(
+  expectBitDeskError(
     () => backupStore(f.engine.store, nonEmptyDir),
     "ALREADY_EXISTS",
     4,
@@ -267,20 +265,20 @@ test("backupStore refuses non-empty outDir and restoreStore enforces force + cle
   const targetStore = new Store({ home: targetHome, initialize: true });
   targetStore.close();
 
-  expectMeldrailError(
+  expectBitDeskError(
     () => restoreStore(targetHome, backupDir, false),
     "ALREADY_EXISTS",
     4,
   );
 
   // Create stale WAL/SHM sidecars that must be removed on forced restore.
-  writeFileSync(join(targetHome, "meldrail.sqlite-wal"), "stale-wal-bytes");
-  writeFileSync(join(targetHome, "meldrail.sqlite-shm"), "stale-shm-bytes");
+  writeFileSync(join(targetHome, "bitdesk.sqlite-wal"), "stale-wal-bytes");
+  writeFileSync(join(targetHome, "bitdesk.sqlite-shm"), "stale-shm-bytes");
 
   const forced = restoreStore(targetHome, backupDir, true);
   expect(forced.objectCount).toBe(2);
-  expect(existsSync(join(targetHome, "meldrail.sqlite-wal"))).toBe(false);
-  expect(existsSync(join(targetHome, "meldrail.sqlite-shm"))).toBe(false);
+  expect(existsSync(join(targetHome, "bitdesk.sqlite-wal"))).toBe(false);
+  expect(existsSync(join(targetHome, "bitdesk.sqlite-shm"))).toBe(false);
 
   const reopened = new Store({ home: targetHome });
   try {
@@ -315,7 +313,7 @@ test("tampered or missing objects and tampered DB are detected on backup and res
   );
   const origBackupObj = readFileSync(backupObjPath);
   writeFileSync(backupObjPath, "tampered-object-data");
-  expectMeldrailError(
+  expectBitDeskError(
     () => restoreStore(targetHome, goodBackup, true),
     "IO_FAILURE",
     8,
@@ -324,7 +322,7 @@ test("tampered or missing objects and tampered DB are detected on backup and res
 
   // 2. Missing object in backup -> restore must fail IO_FAILURE.
   rmSync(backupObjPath);
-  expectMeldrailError(
+  expectBitDeskError(
     () => restoreStore(targetHome, goodBackup, true),
     "IO_FAILURE",
     8,
@@ -332,10 +330,10 @@ test("tampered or missing objects and tampered DB are detected on backup and res
   writeFileSync(backupObjPath, origBackupObj);
 
   // 3. Tampered DB in backup (sha256 mismatch) -> restore fails IO_FAILURE before touching targetHome.
-  const backupDbPath = join(goodBackup, "meldrail.sqlite");
+  const backupDbPath = join(goodBackup, "bitdesk.sqlite");
   const origDbBytes = readFileSync(backupDbPath);
   writeFileSync(backupDbPath, Buffer.from("not-a-valid-sqlite-file"));
-  expectMeldrailError(
+  expectBitDeskError(
     () => restoreStore(targetHome, goodBackup, true),
     "IO_FAILURE",
     8,
@@ -355,7 +353,7 @@ test("tampered or missing objects and tampered DB are detected on backup and res
     join(goodBackup, "manifest.json"),
     JSON.stringify(badManifest, null, 2),
   );
-  expectMeldrailError(
+  expectBitDeskError(
     () => restoreStore(targetHome, goodBackup, true),
     "SCHEMA_MISMATCH",
     9,
@@ -377,7 +375,7 @@ test("tampered or missing objects and tampered DB are detected on backup and res
   const liveObjPath = resolveObjectFile(f.home, objMeta.logical_relative_path);
   writeFileSync(liveObjPath, "corrupt-live-object");
   const failedBackupOut = join(f.root, "partial-backup");
-  expectMeldrailError(
+  expectBitDeskError(
     () => backupStore(f.engine.store, failedBackupOut),
     "IO_FAILURE",
     8,
@@ -385,7 +383,7 @@ test("tampered or missing objects and tampered DB are detected on backup and res
   expect(existsSync(failedBackupOut)).toBe(false);
 
   rmSync(liveObjPath);
-  expectMeldrailError(
+  expectBitDeskError(
     () => backupStore(f.engine.store, failedBackupOut),
     "IO_FAILURE",
     8,
@@ -580,13 +578,13 @@ test("crash recovery marks stale running checks as RUNNER_CRASH and retry attemp
 test("check subprocess strips secret env vars via allowlist and redacts/shapes output", async () => {
   const f = createFixture();
   const prevOpenAi = process.env.OPENAI_API_KEY;
-  const prevTestSecret = process.env.MELDRAIL_TEST_SECRET;
+  const prevTestSecret = process.env.BITDESK_TEST_SECRET;
   process.env.OPENAI_API_KEY = "sk-proj-hostleak1234567890abcd";
-  process.env.MELDRAIL_TEST_SECRET = "host-secret-must-not-leak";
+  process.env.BITDESK_TEST_SECRET = "host-secret-must-not-leak";
 
   try {
     const script = [
-      "const envLeak = { openai: process.env.OPENAI_API_KEY ?? null, custom: process.env.MELDRAIL_TEST_SECRET ?? null };",
+      "const envLeak = { openai: process.env.OPENAI_API_KEY ?? null, custom: process.env.BITDESK_TEST_SECRET ?? null };",
       "console.log('ENV=' + JSON.stringify(envLeak));",
       "console.log('progress 10%\\rprogress 50%\\rprogress 100%');",
       "console.log('Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9');",
@@ -655,8 +653,8 @@ test("check subprocess strips secret env vars via allowlist and redacts/shapes o
   } finally {
     if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = prevOpenAi;
-    if (prevTestSecret === undefined) delete process.env.MELDRAIL_TEST_SECRET;
-    else process.env.MELDRAIL_TEST_SECRET = prevTestSecret;
+    if (prevTestSecret === undefined) delete process.env.BITDESK_TEST_SECRET;
+    else process.env.BITDESK_TEST_SECRET = prevTestSecret;
   }
 });
 
@@ -694,16 +692,16 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
   );
 
   // Restore over existing DB without --force fails ALREADY_EXISTS (exit 4).
-  expectMeldrailError(
+  expectBitDeskError(
     () => dispatch(["restore", explicitBackup], freshHome),
     "ALREADY_EXISTS",
     4,
   );
 
   // Corrupt target DB & leave stale WAL/SHM -> restore --force still succeeds because it swaps pre-Store.
-  writeFileSync(join(freshHome, "meldrail.sqlite"), "corrupted-target-db");
-  writeFileSync(join(freshHome, "meldrail.sqlite-wal"), "stale-wal");
-  writeFileSync(join(freshHome, "meldrail.sqlite-shm"), "stale-shm");
+  writeFileSync(join(freshHome, "bitdesk.sqlite"), "corrupted-target-db");
+  writeFileSync(join(freshHome, "bitdesk.sqlite-wal"), "stale-wal");
+  writeFileSync(join(freshHome, "bitdesk.sqlite-shm"), "stale-shm");
   const restoreForced = dispatch(
     ["restore", explicitBackup, "--force"],
     freshHome,
@@ -711,8 +709,8 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
   expect(restoreForced).toBe(
     `OK restored=${freshHome} schema=${SCHEMA_VERSION} objects=2`,
   );
-  expect(existsSync(join(freshHome, "meldrail.sqlite-wal"))).toBe(false);
-  expect(existsSync(join(freshHome, "meldrail.sqlite-shm"))).toBe(false);
+  expect(existsSync(join(freshHome, "bitdesk.sqlite-wal"))).toBe(false);
+  expect(existsSync(join(freshHome, "bitdesk.sqlite-shm"))).toBe(false);
   expect(dispatch(["doctor"], freshHome)).toContain("integrity=ok");
 
   // Doctor warnings: perms issue -> exit 0 (returns WARN + NEXT).
@@ -720,7 +718,7 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
   const permWarn = dispatch(["doctor"], f.home);
   expect(permWarn).toContain("perms=warn");
   expect(permWarn).toContain("\nWARN ");
-  expect(permWarn).toContain("\nNEXT meldrail check recover");
+  expect(permWarn).toContain("\nNEXT bk check recover");
   chmodSync(f.home, 0o700);
 
   // Doctor warnings: stale running check -> exit 0 (returns WARN + NEXT).
@@ -756,7 +754,7 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
   const staleWarn = dispatch(["doctor"], f.home);
   expect(staleWarn).toContain("stale_runs=1");
   expect(staleWarn).toContain("\nWARN stale_runs=1");
-  expect(staleWarn).toContain("\nNEXT meldrail check recover");
+  expect(staleWarn).toContain("\nNEXT bk check recover");
   expect(dispatch(["check", "recover", task.id], f.home)).toBe(
     "OK recovered=1",
   );
@@ -764,7 +762,7 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
   // Doctor errors: moved repo -> GIT_ERROR (exit 8).
   const movedRepo = join(f.root, "repo-cli-moved");
   execFileSync("mv", [f.repo, movedRepo]);
-  expectMeldrailError(() => dispatch(["doctor"], f.home), "GIT_ERROR", 8);
+  expectBitDeskError(() => dispatch(["doctor"], f.home), "GIT_ERROR", 8);
   execFileSync("mv", [movedRepo, f.repo]);
 
   // Doctor errors: missing object -> IO_FAILURE (exit 8).
@@ -774,7 +772,7 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
     )
     .get(stdoutSha)!;
   rmSync(resolveObjectFile(f.home, objRow.logical_relative_path));
-  expectMeldrailError(() => dispatch(["doctor"], f.home), "IO_FAILURE", 8);
+  expectBitDeskError(() => dispatch(["doctor"], f.home), "IO_FAILURE", 8);
 });
 
 test("CLI workflow mutations replay idempotently with --key even after stage/lease changes and reject conflicts", async () => {
@@ -928,7 +926,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   const resOut1 = dispatch(resArgs, f.home);
   expect(resOut1).toContain("stage=planning");
   expect(dispatch(resArgs, f.home)).toBe(resOut1);
-  expectMeldrailError(
+  expectBitDeskError(
     () =>
       dispatch(
         [
@@ -992,7 +990,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   const planId = /plan=([^\s]+)/.exec(planOut1)![1]!;
   expect(planOut1).toContain("stage=plan_review");
   expect(dispatch(planArgs, f.home)).toBe(planOut1);
-  expectMeldrailError(
+  expectBitDeskError(
     () =>
       dispatch(
         [
@@ -1082,7 +1080,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   const rejOut = dispatch(rejArgs, f.home);
   expect(rejOut).toContain("stage=building");
   expect(dispatch(rejArgs, f.home)).toBe(rejOut);
-  expectMeldrailError(
+  expectBitDeskError(
     () =>
       dispatch(
         [
@@ -1215,7 +1213,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   expect(dispatch(appArgs, f.home)).toBe(appOut);
   expect(dispatch(delArgs, f.home)).toBe(delOut);
 
-  expectMeldrailError(
+  expectBitDeskError(
     () =>
       dispatch(
         [

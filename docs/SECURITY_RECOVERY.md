@@ -1,4 +1,4 @@
-# Meldrail threat model, recovery and operational policies
+# BitDesk threat model, recovery and operational policies
 
 **Status:** design; not a sandbox. Threat model must be explicit before installing on a machine with real Git repositories and credentials.
 
@@ -6,7 +6,7 @@
 
 **Milestone 1: cooperative local CLI, one OS user.**
 - Same local Unix account may edit the database, forge `--session`, alter Git, or read files. CLI roles are **workflow guards**, not a defense against a malicious same-user agent.
-- Every agent uses its host's ordinary command-execution tool; do not suggest it is restricted to Meldrail commands by default.
+- Every agent uses its host's ordinary command-execution tool; do not suggest it is restricted to BitDesk commands by default.
 - Repository checks may execute project code and are trusted *only* if the operator explicitly trusts that repository. Never execute checks from an untrusted downloaded repository without isolation.
 - CLI default is local, no listener. Run through SSH to the Linux host when using Windows/Y:. Do not expose direct DB via SMB.
 - Project visibility/role checks avoid accidental mistakes by cooperative agents; they cannot prevent adversarial filesystem access.
@@ -110,7 +110,7 @@ No completion claim is literally 100% certain. The system should report **what w
 ## 8. Release, rollback and observability
 
 - Zero external telemetry in v0 by default.
-- `meldrail doctor` reports schema, Git, data-root permissions, checksums and object integrity summaries; no secrets.
+- `bk doctor` reports schema, Git, data-root permissions, checksums and object integrity summaries; no secrets.
 - Every mutation records correlation ID, actor session, task ID and event in the same transaction.
 - Outputs expose minimal correlation ID only on failure or debug (avoid token waste).
 - New binaries support old schema by explicit migration or fail closed with actionable instructions.
