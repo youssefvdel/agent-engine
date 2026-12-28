@@ -21,6 +21,7 @@ Workflow & coordination:
   agent      Register, list, enable, or disable agents
   session    Start (reuses matching --external-ref), check status, or close
   backup     Backup, restore, doctor, migrate, or init local state
+  web        Launch the local human monitoring dashboard on demand
 
 Run 'bk help <command>' or 'bk <command> --help' for flags and examples.`;
 
@@ -95,6 +96,10 @@ const TOPICS: Record<string, string> = {
   session: `bk session start --agent ID [--adapter cli] [--external-ref REF] | status --session ID | close --session ID`,
 
   backup: `bk backup [--out DIR] | bk restore DIR [--force] | bk doctor | bk migrate | bk init [--home PATH]`,
+
+  web: `bk web [--port N] [--home PATH]
+  Launch the local read-only web dashboard on 127.0.0.1 (default port 4310).
+  Stop the server at any time by pressing Ctrl+C or closing the terminal session.`,
 
   workflow: `Patch lane: start -> (build) -> work submit -> check run --all -> review approve -> task deliver
 Feature lane: start --lane feature -> research -> plan -> review approve -> work submit -> check run -> review approve -> task deliver`,

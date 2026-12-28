@@ -18,6 +18,7 @@ import { Engine } from "./engine.ts";
 import { BitDeskError, classify } from "./errors.ts";
 import { SCHEMA_VERSION } from "./migrations.ts";
 import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
+import { startWebServer } from "./web_server.ts";
 
 export { parseCliArgs } from "./cli_parser.ts";
 
@@ -43,6 +44,9 @@ export function dispatch(args: string[], envHome?: string): string {
   if (group === "version" && !action) {
     verifyFlags(p, [], 1);
     return `bk v0.0.1 schema=${SCHEMA_VERSION}`;
+  }
+  if (group === "web" && !action) {
+    throw new BitDeskError("INTERNAL", "Use dispatchAsync for web", 9);
   }
 
   const home = envHome ?? p.flags.get("home");
@@ -716,6 +720,31 @@ export async function dispatchAsync(
     } finally {
       store.close();
     }
+  }
+  if (group === "web" && !action && !p.bools.has("help")) {
+    verifyFlags(p, ["port"], 1);
+    const home = envHome ?? p.flags.get("home");
+    const port = p.flags.has("port")
+      ? nonnegativeInteger(getFlag(p.flags, "port"), "port", 65535)
+      : 4310;
+    const server = startWebServer({
+      ...(home === undefined ? {} : { home }),
+      port,
+    });
+    console.log(`OK web url=${server.url} (Ctrl+C or close terminal to stop)`);
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        process.off("SIGINT", shutdown);
+        process.off("SIGTERM", shutdown);
+        process.off("SIGHUP", shutdown);
+        server.stop();
+        resolve();
+      };
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
+      process.on("SIGHUP", shutdown);
+    });
+    return "OK web stopped";
   }
   return dispatch(args, envHome);
 }

@@ -14,7 +14,8 @@
     "fmt:check": "bun fmt --check adapters src tests",
     "test": "bun test",
     "check": "bun check --no-script && bun lint --no-script --type-aware --max-warnings 0 adapters src tests && bun fmt --check adapters src tests && bun test",
-    "build": "bun build --compile src/cli.ts --outfile dist/bk && ln -sf bk dist/bitdesk"
+    "build": "bun build --compile src/cli.ts --outfile dist/bk && ln -sf bk dist/bitdesk",
+    "build:web": "cd web && bun run build"
   },
   "engines": {
     "bun": ">=1.5.0"
