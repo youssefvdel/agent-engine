@@ -88,6 +88,16 @@ echo "PASS concurrency: duplicate sends produce one message and one delivery"
 [[ "$("$EXE" agent enable "$AG1")" == *"enabled=1"* ]]
 echo "PASS lifecycle: migrate, release, cancel, session close, agent disable/enable"
 
+# Contract slice via compiled binary (patch lane -> building).
+TASK3="$(getfield "$("$EXE" task new --project "$PROJECT" --title "Patch" --goal "Small fix" --lane patch)" task)"
+[[ "$("$EXE" contract start "$TASK3")" == *"version=0 status=editing"* ]]
+[[ "$("$EXE" contract req add "$TASK3" --key REQ-1 --title "Fix bug" --text "Handle edge" --if-draft-version 0)" == *"version=1"* ]]
+[[ "$("$EXE" contract check add "$TASK3" --key ACC-1 --title "Test" --reqs REQ-1 --timeout 30 --if-draft-version 1 -- bun test tests/edge.test.ts)" == *"version=2"* ]]
+[[ "$("$EXE" contract show "$TASK3")" == *"DRAFT "* ]]
+[[ "$("$EXE" contract seal "$TASK3" --if-draft-version 2 --if-version 0)" == *"stage=building version=1"* ]]
+[[ "$("$EXE" contract show "$TASK3")" == *"CONTRACT "* ]]
+echo "PASS contract slice: start, req add, check add (-- argv), show, seal"
+
 # Parser and output-level safety.
 if "$EXE" inbox --session "$S2" --limit 0 > "$TEMP/invalid.out" 2>&1; then
   echo "unexpected success for --limit 0" >&2; exit 1

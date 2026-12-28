@@ -102,6 +102,90 @@ export function limit(value: unknown): number {
   return result;
 }
 
+export type Lane = "patch" | "feature";
+
+export function lane(value: unknown): Lane {
+  if (value === "patch" || value === "feature") return value;
+  throw new MeldrailError("INVALID_INPUT", "lane must be patch or feature", 2);
+}
+
+export function keyName(value: unknown, label: string): string {
+  if (
+    typeof value !== "string" ||
+    !/^[A-Za-z][A-Za-z0-9._-]{0,39}$/.test(value)
+  ) {
+    throw new MeldrailError(
+      "INVALID_INPUT",
+      `${label} must be 1–40 chars (letter, digits, . _ -)`,
+      2,
+    );
+  }
+  return value;
+}
+
+export function relativeCwd(value: unknown): string {
+  if (value === undefined) return ".";
+  if (typeof value !== "string" || value.length === 0 || value.length > 500) {
+    throw new MeldrailError(
+      "INVALID_INPUT",
+      "cwd must be a relative path (1–500 chars)",
+      2,
+    );
+  }
+  if (
+    value.startsWith("/") ||
+    value.includes("\\") ||
+    value.includes("\0") ||
+    value.split("/").includes("..")
+  ) {
+    throw new MeldrailError(
+      "INVALID_INPUT",
+      "cwd must stay relative inside the repository (no leading /, \\, or ..)",
+      2,
+    );
+  }
+  return value;
+}
+
+export function checkArgv(argv: readonly string[]): string[] {
+  if (argv.length === 0 || argv.length > 64) {
+    throw new MeldrailError(
+      "INVALID_INPUT",
+      "check argv must contain 1–64 arguments after --",
+      2,
+    );
+  }
+  const cleaned = argv.map((arg, idx) => {
+    if (typeof arg !== "string" || arg.length === 0 || arg.length > 1000) {
+      throw new MeldrailError(
+        "INVALID_INPUT",
+        `argv[${idx}] must be 1–1000 characters`,
+        2,
+      );
+    }
+    for (let i = 0; i < arg.length; i++) {
+      const c = arg.charCodeAt(i);
+      if (c === 0 || c === 127 || (c < 32 && c !== 9)) {
+        throw new MeldrailError(
+          "INVALID_INPUT",
+          `argv[${idx}] contains forbidden control characters`,
+          2,
+        );
+      }
+    }
+    return arg;
+  });
+  const encoded = JSON.stringify(cleaned);
+  if (encoded.length > 4096) {
+    throw new MeldrailError(
+      "INVALID_INPUT",
+      "check argv exceeds 4096-byte JSON limit",
+      2,
+    );
+  }
+  return cleaned;
+}
+
 export function preview(value: string, max = 100): string {
   const clean = Array.from(value, (char) => {
     const c = char.charCodeAt(0);

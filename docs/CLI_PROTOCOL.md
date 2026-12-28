@@ -148,7 +148,7 @@ Legend: `OP` operator (local owner), `A` authenticated-in-design session + activ
 | Create project | canonical path or cwd, name | opaque project ID, host-binding ID, normalized absolute path, timestamp | not Git root, inaccessible, duplicate/inconsistent binding |
 | Start session | agent ID, adapter/external ref? | session ID, status, timestamps | unknown agent, closed/duplicate external ref |
 | Create task | project, title, goal | task ID/key, initial stage, version=0, event | archived project, malformed input |
-| Assign role | target session, role, task, task version | assignment ID, lease epoch, offered state | active role exists, wrong actor, stale version |
+| Assign role | target session (`--to`), role, task, task version | assignment ID, lease epoch, offered state | active role exists, wrong actor, stale version |
 | Claim role | task, role, session | active lease, owner record, event | claim belongs to another session, dependency blocked |
 | Add requirement | task, key, text, priority | draft revision tracking | sealed contract, duplicate requirement key |
 | Add check | task, key, argv after `--`, timeout, requirement links | normalized check definition SHA-256 | unsupported executable, empty argv, unsafe cwd, unknown req |
@@ -158,7 +158,7 @@ Legend: `OP` operator (local owner), `A` authenticated-in-design session + activ
 | Submit work | task, concise summary, expected version | Git commit+tree+status fingerprint, work artifact | dirty Git, no approved plan, wrong lease, repo moved |
 | Run check | check ID, task ID | check-run ID, process output hashes, exit/duration/environment fingerprint | check not approved, stale Git, timeout, unknown snapshot |
 | Review work | work artifact ID, verdict/findings, expected version | immutable review, transition to verified or building | checks incomplete, changed snapshot, self-review, stale plan |
-| Send message | target session, small text, task?, idempotency key | message ID, delivery row, event | unknown target, duplicate key different content, unbounded input |
+| Send message | caller (`--session`), target (`--to`), small text, task?, idempotency key | message ID, delivery row, event | unknown target, duplicate key different content, unbounded input |
 | Acknowledge | message ID | acknowledgement timestamp/status | not recipient, unauthorized session |
 | Deliver | verified task, target, mode | delivery receipt, delivered stage | not verified or changed snapshot |
 
@@ -169,11 +169,11 @@ Legend: `OP` operator (local owner), `A` authenticated-in-design session + activ
 | 0 | accepted, completed, or empty inbox | continue from output |
 | 2 | invalid command / schema / usage | correct flags, don't blindly retry |
 | 3 | not found | inspect project/task reference |
-| 4 | wrong stage / blocked dependency | `task next`; follow authorized next step |
+| 4 | wrong stage / already exists / missing evidence / blocked dependency | `task next`; follow authorized next step |
 | 5 | optimistic version / stale snapshot | re-read exact state, refresh/redo submission |
 | 6 | denied role / incorrect session or lease | obtain proper assignment; do not impersonate |
 | 7 | legitimate acceptance check failure | inspect bounded check summary and fix code |
-| 8 | transient I/O/SQLite busy / process failure | retry with *same idempotency key*, bounded attempts |
+| 8 | transient I/O / SQLite busy (`DB_BUSY`) / git process failure | retry with *same idempotency key*, bounded attempts |
 | 9 | engine corruption / invariant violation / internal bug | stop mutations and escalate to operator |
 
 A client should never infer success from console text alone: process exit status is mandatory. An empty inbox is success with `EMPTY inbox`, not an exception.

@@ -34,10 +34,78 @@ export type TaskRow = {
   title: string;
   goal: string;
   stage: string;
+  lane: "patch" | "feature";
+  paused: number;
+  current_contract_id: string | null;
   version: number;
   created_by_session_id: string;
   created_at: string;
   updated_at: string;
+};
+
+export type ContractDraftRow = {
+  id: string;
+  task_id: string;
+  owner_session_id: string;
+  status: "editing" | "sealed" | "abandoned";
+  version: number;
+  goal: string;
+  research_waived: number;
+  waiver_reason: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ContractDraftReqRow = {
+  draft_id: string;
+  req_key: string;
+  title: string;
+  detail: string;
+  mandatory: number;
+};
+
+export type ContractDraftCheckRow = {
+  draft_id: string;
+  check_key: string;
+  title: string;
+  argv_json: string;
+  cwd_rel: string;
+  timeout_sec: number;
+  mandatory: number;
+  req_keys_json: string;
+};
+
+export type ContractRow = {
+  id: string;
+  task_id: string;
+  revision: number;
+  goal: string;
+  research_waived: number;
+  waiver_reason: string | null;
+  digest: string;
+  sealed_by_session_id: string;
+  sealed_at: string;
+};
+
+export type RequirementRow = {
+  id: string;
+  contract_id: string;
+  req_key: string;
+  title: string;
+  detail: string;
+  mandatory: number;
+};
+
+export type AcceptanceCheckRow = {
+  id: string;
+  contract_id: string;
+  check_key: string;
+  title: string;
+  argv_json: string;
+  cwd_rel: string;
+  timeout_sec: number;
+  mandatory: number;
+  definition_sha256: string;
 };
 
 export type AssignmentRow = {

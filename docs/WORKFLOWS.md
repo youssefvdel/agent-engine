@@ -62,7 +62,8 @@ stateDiagram-v2
 
 ## 3. Contract and artifact lifecycle
 
-- Contract `draft` is editable in staged draft rows, *not* yet an immutable `contracts` record. Draft steps/checks require separate tables or typed `draft_json` with versioned compare-and-swap (not yet in target DDL; must be added during schema review).
+- Contract `draft` is editable in staged contract-draft tables (`contract_drafts`, `contract_draft_reqs`, `contract_draft_checks`), *not* yet an immutable `contracts` record.
+- Tasks have an explicit `lane` (`patch` | `feature`): `patch` allows direct `draft -> building -> verifying -> work_review -> verified` (goal + checks, skipping `researching`/`planning`/`plan_review`); `feature` uses the full pipeline.
 - `contract seal` validates uniqueness, requirement IDs, every must-REQ has a measurable check, command allowlist, requirements→checks mapping and nonempty goal.
 - Sealing generates immutable `contracts`, `requirements`, `acceptance_checks`, `check_requirements` rows in one SQL transaction.
 - Research draft → immutable artifact; plan draft → immutable artifact; work artifact must be tied to an existing approved plan and captured Git snapshot.
@@ -124,10 +125,10 @@ stateDiagram-v2
     running --> timed_out: timeout + process group killed
     running --> infra_error: spawn failed / disk full / runner crash
     running --> canceled: task canceled / stale revision
-    infra_error --> queued: new attempt after policy backoff
     passed --> [*]
     failed --> [*]
     timed_out --> [*]
+    infra_error --> [*]
     canceled --> [*]
 ```
 
@@ -193,7 +194,7 @@ sequenceDiagram
 
 ### Judge offline
 1. Builder submit queues request and commits.
-2. CLI exits. Task stays review_pending/work_review; messages persist.
+2. CLI exits. Task stays `work_review`; messages persist.
 3. Judge later runs `meldrail inbox`, can inspect and review without builder process being alive.
 4. No claim of real-time wake-up until native plugin exists.
 

@@ -1,24 +1,35 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { Store, OPERATOR_SESSION, makeId, utc } from "./db.ts";
+import { Store, OPERATOR_SESSION, digest, makeId, utc } from "./db.ts";
 import { MeldrailError, ensure } from "./errors.ts";
 import type {
+  AcceptanceCheckRow,
   AgentRow,
   AssignmentRow,
+  ContractDraftCheckRow,
+  ContractDraftReqRow,
+  ContractDraftRow,
+  ContractRow,
   EventRow,
   InboxRow,
   Page,
   ProjectRow,
+  RequirementRow,
   SessionRow,
   TaskRow,
 } from "./model.ts";
 import {
+  checkArgv,
   identifier,
+  keyName,
+  lane,
   limit,
   nonempty,
   nonnegativeInteger,
+  relativeCwd,
   role,
+  type Lane,
   type Role,
 } from "./validation.ts";
 
@@ -485,7 +496,12 @@ export class Engine {
     });
   }
 
-  createTask(input: { project: string; title: string; goal: string }): TaskRow {
+  createTask(input: {
+    project: string;
+    title: string;
+    goal: string;
+    lane?: string;
+  }): TaskRow {
     const project = this.project(input.project);
     ensure(
       project.status === "active",
@@ -495,20 +511,669 @@ export class Engine {
     );
     const title = nonempty(input.title, "task title", 200);
     const goal = nonempty(input.goal, "task goal", 16000);
+    const taskLane: Lane =
+      input.lane === undefined ? "feature" : lane(input.lane);
     return this.store.write(() => {
       const taskId = makeId("T");
       const stamp = utc();
       this.store.db
         .query(
-          "INSERT INTO tasks(id,project_id,title,goal,stage,version,created_by_session_id,created_at,updated_at) VALUES (?,?,?,?,'draft',0,?,?,?)",
+          "INSERT INTO tasks(id,project_id,title,goal,stage,lane,paused,version,created_by_session_id,created_at,updated_at) VALUES (?,?,?,?,'draft',?,0,0,?,?,?)",
         )
-        .run(taskId, project.id, title, goal, OPERATOR_SESSION, stamp, stamp);
+        .run(
+          taskId,
+          project.id,
+          title,
+          goal,
+          taskLane,
+          OPERATOR_SESSION,
+          stamp,
+          stamp,
+        );
       this.event(taskId, OPERATOR_SESSION, "task.created", {
         projectId: project.id,
         title,
+        lane: taskLane,
       });
       return this.task(taskId);
     });
+  }
+
+  setTaskPaused(input: {
+    task: string;
+    paused: boolean;
+    expectedVersion: number;
+    reason: string;
+  }): TaskRow {
+    const expected = nonnegativeInteger(input.expectedVersion, "if-version");
+    const reason = nonempty(input.reason, "reason", 500);
+    return this.store.write(() => {
+      const task = this.task(input.task);
+      this.expectedVersion(task, expected);
+      ensure(
+        !TERMINAL_TASK_STAGES.has(task.stage),
+        "WRONG_STAGE",
+        "Task is already terminal",
+        4,
+      );
+      const flag = input.paused ? 1 : 0;
+      if (task.paused === flag) return task;
+      const stamp = utc();
+      this.store.db
+        .query(
+          "UPDATE tasks SET paused=?,version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(flag, stamp, task.id);
+      this.event(
+        task.id,
+        OPERATOR_SESSION,
+        input.paused ? "task.paused" : "task.resumed",
+        { reason },
+      );
+      return this.task(task.id);
+    });
+  }
+
+  private requireContractEditor(taskId: string, sessionId: string): SessionRow {
+    const s = this.session(sessionId);
+    if (s.id === OPERATOR_SESSION) return s;
+    const assignment = this.requireActiveAssignment(taskId, s.id);
+    ensure(
+      assignment.role === "orchestrator" || assignment.role === "planner",
+      "ROLE_DENIED",
+      "Only operator, orchestrator, or planner can edit contracts",
+      6,
+    );
+    return s;
+  }
+
+  private activeContractDraft(taskId: string): ContractDraftRow | null {
+    return this.store.db
+      .query<ContractDraftRow, [string]>(
+        "SELECT * FROM contract_drafts WHERE task_id=? AND status='editing'",
+      )
+      .get(taskId);
+  }
+
+  private requireEditableDraft(
+    taskId: string,
+    expectedDraftVersion?: number,
+  ): ContractDraftRow {
+    const draft = this.activeContractDraft(taskId);
+    ensure(
+      draft,
+      "NOT_FOUND",
+      `No active contract draft for task ${taskId}; run 'contract start'`,
+      3,
+    );
+    if (expectedDraftVersion !== undefined) {
+      const expected = nonnegativeInteger(
+        expectedDraftVersion,
+        "if-draft-version",
+      );
+      if (draft.version !== expected) {
+        throw new MeldrailError(
+          "STALE_DRAFT",
+          `draft=${draft.id} expected=${expected} actual=${draft.version}`,
+          5,
+        );
+      }
+    }
+    return draft;
+  }
+
+  startContractDraft(input: {
+    task: string;
+    session: string;
+    waiveResearchReason?: string;
+  }): ContractDraftRow {
+    const taskId = identifier(input.task, "task");
+    const sessionId = identifier(input.session, "session");
+    const waiver =
+      input.waiveResearchReason === undefined
+        ? null
+        : nonempty(input.waiveResearchReason, "waive-research reason", 500);
+    return this.store.write(() => {
+      const session = this.requireContractEditor(taskId, sessionId);
+      const task = this.task(taskId);
+      ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+      ensure(
+        task.stage === "draft",
+        "WRONG_STAGE",
+        `Cannot start contract draft in stage ${task.stage}`,
+        4,
+      );
+      ensure(
+        !this.activeContractDraft(task.id),
+        "ALREADY_EXISTS",
+        `Task ${task.id} already has an editing contract draft`,
+        4,
+      );
+      const draftId = makeId("CD");
+      const stamp = utc();
+      this.store.db
+        .query(
+          "INSERT INTO contract_drafts(id,task_id,owner_session_id,status,version,goal,research_waived,waiver_reason,created_at,updated_at) VALUES (?,?,?,'editing',0,?,?,?,?,?)",
+        )
+        .run(
+          draftId,
+          task.id,
+          session.id,
+          task.goal,
+          waiver ? 1 : 0,
+          waiver,
+          stamp,
+          stamp,
+        );
+      if (session.id !== OPERATOR_SESSION) this.touchSession(session.id);
+      this.event(task.id, session.id, "contract.draft_started", {
+        draftId,
+        researchWaived: waiver !== null,
+      });
+      return this.activeContractDraft(task.id)!;
+    });
+  }
+
+  addContractRequirement(input: {
+    task: string;
+    session: string;
+    key: string;
+    title: string;
+    detail: string;
+    mandatory?: boolean;
+    expectedDraftVersion?: number;
+  }): ContractDraftRow {
+    const taskId = identifier(input.task, "task");
+    const sessionId = identifier(input.session, "session");
+    const reqKey = keyName(input.key, "requirement key");
+    const title = nonempty(input.title, "requirement title", 200);
+    const detail = nonempty(input.detail, "requirement detail", 4000);
+    const mandatory = input.mandatory === false ? 0 : 1;
+    return this.store.write(() => {
+      const session = this.requireContractEditor(taskId, sessionId);
+      const task = this.task(taskId);
+      ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+      const draft = this.requireEditableDraft(
+        task.id,
+        input.expectedDraftVersion,
+      );
+      const existing = this.store.db
+        .query<{ req_key: string }, [string, string]>(
+          "SELECT req_key FROM contract_draft_reqs WHERE draft_id=? AND req_key=?",
+        )
+        .get(draft.id, reqKey);
+      if (existing) {
+        throw new MeldrailError(
+          "ALREADY_EXISTS",
+          `Requirement ${reqKey} already exists in draft ${draft.id}`,
+          4,
+        );
+      }
+      this.store.db
+        .query(
+          "INSERT INTO contract_draft_reqs(draft_id,req_key,title,detail,mandatory) VALUES (?,?,?,?,?)",
+        )
+        .run(draft.id, reqKey, title, detail, mandatory);
+      this.store.db
+        .query(
+          "UPDATE contract_drafts SET version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(utc(), draft.id);
+      if (session.id !== OPERATOR_SESSION) this.touchSession(session.id);
+      this.event(task.id, session.id, "contract.req_added", {
+        draftId: draft.id,
+        reqKey,
+        mandatory: mandatory === 1,
+      });
+      return this.activeContractDraft(task.id)!;
+    });
+  }
+
+  removeContractRequirement(input: {
+    task: string;
+    session: string;
+    key: string;
+    expectedDraftVersion?: number;
+  }): ContractDraftRow {
+    const taskId = identifier(input.task, "task");
+    const sessionId = identifier(input.session, "session");
+    const reqKey = keyName(input.key, "requirement key");
+    return this.store.write(() => {
+      const session = this.requireContractEditor(taskId, sessionId);
+      const task = this.task(taskId);
+      ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+      const draft = this.requireEditableDraft(
+        task.id,
+        input.expectedDraftVersion,
+      );
+      const removed = this.store.db
+        .query("DELETE FROM contract_draft_reqs WHERE draft_id=? AND req_key=?")
+        .run(draft.id, reqKey);
+      ensure(
+        removed.changes > 0,
+        "NOT_FOUND",
+        `Requirement ${reqKey} not found in draft ${draft.id}`,
+        3,
+      );
+      this.store.db
+        .query(
+          "UPDATE contract_drafts SET version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(utc(), draft.id);
+      if (session.id !== OPERATOR_SESSION) this.touchSession(session.id);
+      this.event(task.id, session.id, "contract.req_removed", {
+        draftId: draft.id,
+        reqKey,
+      });
+      return this.activeContractDraft(task.id)!;
+    });
+  }
+
+  addContractCheck(input: {
+    task: string;
+    session: string;
+    key: string;
+    title: string;
+    argv: string[];
+    reqKeys: string[];
+    cwd?: string;
+    timeoutSec?: number;
+    mandatory?: boolean;
+    expectedDraftVersion?: number;
+  }): ContractDraftRow {
+    const taskId = identifier(input.task, "task");
+    const sessionId = identifier(input.session, "session");
+    const checkKey = keyName(input.key, "check key");
+    const title = nonempty(input.title, "check title", 200);
+    const argv = checkArgv(input.argv);
+    const cwd = relativeCwd(input.cwd);
+    const timeoutSec =
+      input.timeoutSec === undefined
+        ? 60
+        : nonnegativeInteger(input.timeoutSec, "timeout", 600);
+    ensure(
+      timeoutSec >= 1,
+      "INVALID_INPUT",
+      "timeout must be between 1 and 600 seconds",
+      2,
+    );
+    const reqKeys = Array.from(
+      new Set(input.reqKeys.map((k) => keyName(k, "requirement key"))),
+    ).sort();
+    ensure(
+      reqKeys.length > 0,
+      "INVALID_INPUT",
+      "check must link at least one requirement via --reqs",
+      2,
+    );
+    const mandatory = input.mandatory === false ? 0 : 1;
+    return this.store.write(() => {
+      const session = this.requireContractEditor(taskId, sessionId);
+      const task = this.task(taskId);
+      ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+      const draft = this.requireEditableDraft(
+        task.id,
+        input.expectedDraftVersion,
+      );
+      const existing = this.store.db
+        .query<{ check_key: string }, [string, string]>(
+          "SELECT check_key FROM contract_draft_checks WHERE draft_id=? AND check_key=?",
+        )
+        .get(draft.id, checkKey);
+      if (existing) {
+        throw new MeldrailError(
+          "ALREADY_EXISTS",
+          `Check ${checkKey} already exists in draft ${draft.id}`,
+          4,
+        );
+      }
+      const reqRows = this.store.db
+        .query<{ req_key: string }, [string]>(
+          "SELECT req_key FROM contract_draft_reqs WHERE draft_id=?",
+        )
+        .all(draft.id);
+      const knownReqs = new Set(reqRows.map((r) => r.req_key));
+      for (const rk of reqKeys) {
+        if (!knownReqs.has(rk)) {
+          throw new MeldrailError(
+            "NOT_FOUND",
+            `Unknown requirement key ${rk} in draft ${draft.id}`,
+            3,
+          );
+        }
+      }
+      this.store.db
+        .query(
+          "INSERT INTO contract_draft_checks(draft_id,check_key,title,argv_json,cwd_rel,timeout_sec,mandatory,req_keys_json) VALUES (?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          draft.id,
+          checkKey,
+          title,
+          JSON.stringify(argv),
+          cwd,
+          timeoutSec,
+          mandatory,
+          JSON.stringify(reqKeys),
+        );
+      this.store.db
+        .query(
+          "UPDATE contract_drafts SET version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(utc(), draft.id);
+      if (session.id !== OPERATOR_SESSION) this.touchSession(session.id);
+      this.event(task.id, session.id, "contract.check_added", {
+        draftId: draft.id,
+        checkKey,
+        reqKeys,
+        mandatory: mandatory === 1,
+      });
+      return this.activeContractDraft(task.id)!;
+    });
+  }
+
+  removeContractCheck(input: {
+    task: string;
+    session: string;
+    key: string;
+    expectedDraftVersion?: number;
+  }): ContractDraftRow {
+    const taskId = identifier(input.task, "task");
+    const sessionId = identifier(input.session, "session");
+    const checkKey = keyName(input.key, "check key");
+    return this.store.write(() => {
+      const session = this.requireContractEditor(taskId, sessionId);
+      const task = this.task(taskId);
+      ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+      const draft = this.requireEditableDraft(
+        task.id,
+        input.expectedDraftVersion,
+      );
+      const removed = this.store.db
+        .query(
+          "DELETE FROM contract_draft_checks WHERE draft_id=? AND check_key=?",
+        )
+        .run(draft.id, checkKey);
+      ensure(
+        removed.changes > 0,
+        "NOT_FOUND",
+        `Check ${checkKey} not found in draft ${draft.id}`,
+        3,
+      );
+      this.store.db
+        .query(
+          "UPDATE contract_drafts SET version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(utc(), draft.id);
+      if (session.id !== OPERATOR_SESSION) this.touchSession(session.id);
+      this.event(task.id, session.id, "contract.check_removed", {
+        draftId: draft.id,
+        checkKey,
+      });
+      return this.activeContractDraft(task.id)!;
+    });
+  }
+
+  sealContract(input: {
+    task: string;
+    session: string;
+    expectedDraftVersion: number;
+    expectedVersion: number;
+  }): { contract: ContractRow; task: TaskRow } {
+    const taskId = identifier(input.task, "task");
+    const sessionId = identifier(input.session, "session");
+    const expectedTaskVer = nonnegativeInteger(
+      input.expectedVersion,
+      "if-version",
+    );
+    return this.store.write(() => {
+      const session = this.requireContractEditor(taskId, sessionId);
+      const task = this.task(taskId);
+      this.expectedVersion(task, expectedTaskVer);
+      ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+      ensure(
+        task.stage === "draft",
+        "WRONG_STAGE",
+        `Cannot seal contract in stage ${task.stage}`,
+        4,
+      );
+      const draft = this.requireEditableDraft(
+        task.id,
+        input.expectedDraftVersion,
+      );
+      const reqs = this.store.db
+        .query<ContractDraftReqRow, [string]>(
+          "SELECT * FROM contract_draft_reqs WHERE draft_id=? ORDER BY req_key",
+        )
+        .all(draft.id);
+      ensure(
+        reqs.length > 0,
+        "INVALID_INPUT",
+        "Contract must define at least one requirement before sealing",
+        2,
+      );
+      const checks = this.store.db
+        .query<ContractDraftCheckRow, [string]>(
+          "SELECT * FROM contract_draft_checks WHERE draft_id=? ORDER BY check_key",
+        )
+        .all(draft.id);
+      const reqKeySet = new Set(reqs.map((r) => r.req_key));
+      const coveredMandatory = new Set<string>();
+      const parsedChecks = checks.map((c) => {
+        const rawArgv: unknown = JSON.parse(c.argv_json);
+        if (
+          !Array.isArray(rawArgv) ||
+          !rawArgv.every((item): item is string => typeof item === "string")
+        ) {
+          throw new MeldrailError(
+            "INVALID_INPUT",
+            `Check ${c.check_key} argv must be an array of strings`,
+            2,
+          );
+        }
+        const argv = checkArgv(rawArgv);
+        const linkedRaw = JSON.parse(c.req_keys_json) as unknown;
+        if (!Array.isArray(linkedRaw) || linkedRaw.length === 0) {
+          throw new MeldrailError(
+            "INVALID_INPUT",
+            `Check ${c.check_key} has no linked requirements`,
+            2,
+          );
+        }
+        const linked = Array.from(
+          new Set(linkedRaw.map((x) => keyName(x, "requirement key"))),
+        ).sort();
+        for (const rk of linked) {
+          if (!reqKeySet.has(rk)) {
+            throw new MeldrailError(
+              "INVALID_INPUT",
+              `Check ${c.check_key} links unknown requirement ${rk}`,
+              2,
+            );
+          }
+          if (c.mandatory === 1) coveredMandatory.add(rk);
+        }
+        const defSha = digest(
+          JSON.stringify({
+            argv,
+            cwd: c.cwd_rel,
+            timeoutSec: c.timeout_sec,
+            mandatory: c.mandatory === 1,
+          }),
+        );
+        return { row: c, argv, linked, defSha };
+      });
+      const uncovered = reqs
+        .filter((r) => r.mandatory === 1 && !coveredMandatory.has(r.req_key))
+        .map((r) => r.req_key);
+      if (uncovered.length > 0) {
+        throw new MeldrailError(
+          "INVALID_INPUT",
+          `Mandatory requirements lack mandatory checks: ${uncovered.join(", ")}`,
+          2,
+        );
+      }
+
+      const revRow = this.store.db
+        .query<{ next_rev: number }, [string]>(
+          "SELECT COALESCE(MAX(revision),0)+1 AS next_rev FROM contracts WHERE task_id=?",
+        )
+        .get(task.id);
+      const revision = revRow?.next_rev ?? 1;
+      const contractId = makeId("C");
+      const stamp = utc();
+      const contractDigest = digest(
+        JSON.stringify({
+          goal: draft.goal,
+          researchWaived: draft.research_waived === 1,
+          waiverReason: draft.waiver_reason,
+          reqs: reqs.map((r) => ({
+            key: r.req_key,
+            title: r.title,
+            detail: r.detail,
+            mandatory: r.mandatory === 1,
+          })),
+          checks: parsedChecks.map((c) => ({
+            key: c.row.check_key,
+            title: c.row.title,
+            defSha: c.defSha,
+            reqs: c.linked,
+          })),
+        }),
+      );
+
+      this.store.db
+        .query(
+          "INSERT INTO contracts(id,task_id,revision,goal,research_waived,waiver_reason,digest,sealed_by_session_id,sealed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          contractId,
+          task.id,
+          revision,
+          draft.goal,
+          draft.research_waived,
+          draft.waiver_reason,
+          contractDigest,
+          session.id,
+          stamp,
+        );
+
+      const reqIds = new Map<string, string>();
+      for (const r of reqs) {
+        const rid = makeId("R");
+        reqIds.set(r.req_key, rid);
+        this.store.db
+          .query(
+            "INSERT INTO requirements(id,contract_id,req_key,title,detail,mandatory) VALUES (?,?,?,?,?,?)",
+          )
+          .run(rid, contractId, r.req_key, r.title, r.detail, r.mandatory);
+      }
+      for (const c of parsedChecks) {
+        const cid = makeId("CK");
+        this.store.db
+          .query(
+            "INSERT INTO acceptance_checks(id,contract_id,check_key,title,argv_json,cwd_rel,timeout_sec,mandatory,definition_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
+          )
+          .run(
+            cid,
+            contractId,
+            c.row.check_key,
+            c.row.title,
+            JSON.stringify(c.argv),
+            c.row.cwd_rel,
+            c.row.timeout_sec,
+            c.row.mandatory,
+            c.defSha,
+          );
+        for (const rk of c.linked) {
+          this.store.db
+            .query(
+              "INSERT INTO check_requirements(contract_id,check_id,requirement_id) VALUES (?,?,?)",
+            )
+            .run(contractId, cid, reqIds.get(rk)!);
+        }
+      }
+
+      this.store.db
+        .query(
+          "UPDATE contract_drafts SET status='sealed',version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(stamp, draft.id);
+
+      const nextStage =
+        task.lane === "patch"
+          ? "building"
+          : draft.research_waived === 1
+            ? "planning"
+            : "researching";
+      this.store.db
+        .query(
+          "UPDATE tasks SET current_contract_id=?,stage=?,version=version+1,updated_at=? WHERE id=?",
+        )
+        .run(contractId, nextStage, stamp, task.id);
+      if (session.id !== OPERATOR_SESSION) this.touchSession(session.id);
+      this.event(task.id, session.id, "contract.sealed", {
+        contractId,
+        revision,
+        digest: contractDigest,
+        nextStage,
+      });
+
+      const sealed = this.store.db
+        .query<ContractRow, [string]>("SELECT * FROM contracts WHERE id=?")
+        .get(contractId)!;
+      return { contract: sealed, task: this.task(task.id) };
+    });
+  }
+
+  contractSummary(taskId: string):
+    | {
+        mode: "sealed";
+        contract: ContractRow;
+        reqs: RequirementRow[];
+        checks: AcceptanceCheckRow[];
+      }
+    | {
+        mode: "draft";
+        draft: ContractDraftRow;
+        reqs: ContractDraftReqRow[];
+        checks: ContractDraftCheckRow[];
+      }
+    | { mode: "none" } {
+    const task = this.task(taskId);
+    const draft = this.activeContractDraft(task.id);
+    if (draft) {
+      const reqs = this.store.db
+        .query<ContractDraftReqRow, [string]>(
+          "SELECT * FROM contract_draft_reqs WHERE draft_id=? ORDER BY req_key",
+        )
+        .all(draft.id);
+      const checks = this.store.db
+        .query<ContractDraftCheckRow, [string]>(
+          "SELECT * FROM contract_draft_checks WHERE draft_id=? ORDER BY check_key",
+        )
+        .all(draft.id);
+      return { mode: "draft", draft, reqs, checks };
+    }
+    if (task.current_contract_id) {
+      const contract = this.store.db
+        .query<ContractRow, [string]>("SELECT * FROM contracts WHERE id=?")
+        .get(task.current_contract_id);
+      if (contract) {
+        const reqs = this.store.db
+          .query<RequirementRow, [string]>(
+            "SELECT * FROM requirements WHERE contract_id=? ORDER BY req_key",
+          )
+          .all(contract.id);
+        const checks = this.store.db
+          .query<AcceptanceCheckRow, [string]>(
+            "SELECT * FROM acceptance_checks WHERE contract_id=? ORDER BY check_key",
+          )
+          .all(contract.id);
+        return { mode: "sealed", contract, reqs, checks };
+      }
+    }
+    return { mode: "none" };
   }
 
   listTasks(projectId: string, max = 5): TaskRow[] {

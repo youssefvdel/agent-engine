@@ -1,12 +1,20 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store } from "../src/db.ts";
+import { Store, digest, makeId, utc } from "../src/db.ts";
 import { Engine } from "../src/engine.ts";
 import { MeldrailError, classify, type ErrorCode } from "../src/errors.ts";
 import { dispatch, parseCliArgs } from "../src/cli.ts";
+import { INITIAL_SCHEMA, SCHEMA_VERSION } from "../src/migrations.ts";
 
 type Fixture = {
   root: string;
@@ -93,7 +101,7 @@ test("installation is idempotent and self-checks migration hash", () => {
   expect(same.installation()).toBe(first);
   same.close();
   expect(f.engine.doctor()).toEqual({
-    schema: 1,
+    schema: SCHEMA_VERSION,
     integrity: "ok",
     foreignKeyErrors: 0,
   });
@@ -371,7 +379,7 @@ test("CLI output is compact plain text and does not leak JSON", () => {
   );
   expect(project).toStartWith("OK project=");
   const version = dispatch(["version"], f.home);
-  expect(version).toBe("meldrail v0.1.0 schema=1");
+  expect(version).toBe(`meldrail v0.1.0 schema=${SCHEMA_VERSION}`);
   const agent = dispatch(
     ["agent", "register", "--name", "CLI builder", "--provider", "test"],
     f.home,
@@ -749,5 +757,439 @@ test("v1 migration triggers block edits to immutable messages and entity identit
     f.engine.store.db
       .query("UPDATE repository_bindings SET project_id='P-fake'")
       .run(),
+  ).toThrow();
+});
+
+test("v1 database migrates cleanly to v2 with online backup and preserves data", () => {
+  const root = mkdtempSync(join(tmpdir(), "meldrail-migrate-"));
+  try {
+    const home = join(root, "state");
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const dbPath = join(home, "meldrail.sqlite");
+    const db = new Database(dbPath, { create: true });
+    db.exec("PRAGMA journal_mode=WAL");
+    db.exec("PRAGMA foreign_keys=ON");
+    db.exec(INITIAL_SCHEMA);
+    const stamp = utc();
+    db.query(
+      "INSERT INTO installation(singleton,id,created_at) VALUES (1,?,?)",
+    ).run(makeId("I"), stamp);
+    db.query(
+      "INSERT INTO agents(id,display_name,provider,created_at) VALUES ('A-operator','Local operator','local',?)",
+    ).run(stamp);
+    db.query(
+      "INSERT INTO sessions(id,agent_id,adapter,status,created_at,last_seen_at) VALUES ('S-operator','A-operator','cli','active',?,?)",
+    ).run(stamp, stamp);
+    db.query(
+      "INSERT INTO projects(id,name,status,version,created_at,updated_at) VALUES ('P-old','Old','active',0,?,?)",
+    ).run(stamp, stamp);
+    db.query(
+      "INSERT INTO tasks(id,project_id,title,goal,stage,version,created_by_session_id,created_at,updated_at) VALUES ('T-old','P-old','Legacy','Keep me','draft',0,'S-operator',?,?)",
+    ).run(stamp, stamp);
+    db.query(
+      "INSERT INTO schema_migrations(version,checksum,installed_at) VALUES (1,?,?)",
+    ).run(digest(INITIAL_SCHEMA), stamp);
+    db.exec("PRAGMA user_version=1");
+    db.close();
+
+    // Opening normally rejects stale schema before migration.
+    errorCode(() => new Store({ home }), "SCHEMA_MISMATCH");
+
+    const out = dispatch(["migrate"], home);
+    expect(out).toBe("OK schema=2 from=1 applied=1");
+    const files = readdirSync(home);
+    expect(
+      files.some((name) => name.startsWith("meldrail.sqlite.bak-v1-")),
+    ).toBe(true);
+
+    const store = new Store({ home });
+    const engine = new Engine(store);
+    const legacy = engine.task("T-old");
+    expect(legacy.title).toBe("Legacy");
+    expect(legacy.lane).toBe("feature");
+    expect(legacy.paused).toBe(0);
+    expect(legacy.current_contract_id).toBeNull();
+    expect(engine.doctor()).toEqual({
+      schema: 2,
+      integrity: "ok",
+      foreignKeyErrors: 0,
+    });
+    const migratedEvent = store.db
+      .query<{ count: number }, []>(
+        "SELECT count(*) AS count FROM events WHERE type='system.migrated'",
+      )
+      .get();
+    expect(migratedEvent?.count).toBe(1);
+    engine.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("contract slice: feature/research, waiver, and patch lanes seal atomically", () => {
+  const f = createFixture();
+  const project = f.engine.registerProject({
+    path: f.repo,
+    name: "Contracts",
+  }).project;
+  const feature = f.engine.createTask({
+    project: project.id,
+    title: "Feature A",
+    goal: "Full flow",
+    lane: "feature",
+  });
+  const waived = f.engine.createTask({
+    project: project.id,
+    title: "Feature B",
+    goal: "Skip research",
+    lane: "feature",
+  });
+  const patch = f.engine.createTask({
+    project: project.id,
+    title: "Patch C",
+    goal: "Tiny fix",
+    lane: "patch",
+  });
+
+  // Feature -> researching
+  const d1 = f.engine.startContractDraft({
+    task: feature.id,
+    session: "S-operator",
+  });
+  expect(d1.version).toBe(0);
+  f.engine.addContractRequirement({
+    task: feature.id,
+    session: "S-operator",
+    key: "REQ-1",
+    title: "Handle expiry",
+    detail: "Reject expired tokens",
+  });
+  f.engine.addContractCheck({
+    task: feature.id,
+    session: "S-operator",
+    key: "ACC-1",
+    title: "Unit test",
+    argv: ["bun", "test", "tests/auth.test.ts"],
+    reqKeys: ["REQ-1"],
+  });
+  const s1 = f.engine.sealContract({
+    task: feature.id,
+    session: "S-operator",
+    expectedDraftVersion: 2,
+    expectedVersion: 0,
+  });
+  expect(s1.task.stage).toBe("researching");
+  expect(s1.task.current_contract_id).toBe(s1.contract.id);
+  expect(s1.contract.revision).toBe(1);
+  expect(s1.contract.digest).toMatch(/^[0-9a-f]{64}$/);
+
+  // Waived research -> planning
+  f.engine.startContractDraft({
+    task: waived.id,
+    session: "S-operator",
+    waiveResearchReason: "Existing API already verified",
+  });
+  f.engine.addContractRequirement({
+    task: waived.id,
+    session: "S-operator",
+    key: "REQ-1",
+    title: "Req",
+    detail: "Detail",
+  });
+  f.engine.addContractCheck({
+    task: waived.id,
+    session: "S-operator",
+    key: "ACC-1",
+    title: "Check",
+    argv: ["bun", "test"],
+    reqKeys: ["REQ-1"],
+  });
+  const s2 = f.engine.sealContract({
+    task: waived.id,
+    session: "S-operator",
+    expectedDraftVersion: 2,
+    expectedVersion: 0,
+  });
+  expect(s2.task.stage).toBe("planning");
+
+  // Patch -> building directly
+  f.engine.startContractDraft({
+    task: patch.id,
+    session: "S-operator",
+  });
+  f.engine.addContractRequirement({
+    task: patch.id,
+    session: "S-operator",
+    key: "REQ-1",
+    title: "Fix typo",
+    detail: "Correct flag label",
+  });
+  f.engine.addContractCheck({
+    task: patch.id,
+    session: "S-operator",
+    key: "ACC-1",
+    title: "Check",
+    argv: ["bun", "test"],
+    reqKeys: ["REQ-1"],
+  });
+  const s3 = f.engine.sealContract({
+    task: patch.id,
+    session: "S-operator",
+    expectedDraftVersion: 2,
+    expectedVersion: 0,
+  });
+  expect(s3.task.stage).toBe("building");
+});
+
+test("contract validation rejects incomplete coverage, bad argv/cwd, stale versions, and unauthorized roles", () => {
+  const f = createFixture();
+  const t = setupTeam(f);
+  f.engine.assign({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+    expectedVersion: 0,
+  });
+  f.engine.claim({
+    task: t.task.id,
+    session: t.builderSession.id,
+    role: "builder",
+  });
+  errorCode(
+    () =>
+      f.engine.startContractDraft({
+        task: t.task.id,
+        session: t.builderSession.id,
+      }),
+    "ROLE_DENIED",
+  );
+  f.engine.startContractDraft({ task: t.task.id, session: "S-operator" });
+  errorCode(
+    () =>
+      f.engine.sealContract({
+        task: t.task.id,
+        session: "S-operator",
+        expectedDraftVersion: 0,
+        expectedVersion: 2,
+      }),
+    "INVALID_INPUT",
+  );
+  f.engine.addContractRequirement({
+    task: t.task.id,
+    session: "S-operator",
+    key: "REQ-1",
+    title: "Must cover",
+    detail: "Needs mandatory check",
+  });
+  errorCode(
+    () =>
+      f.engine.addContractRequirement({
+        task: t.task.id,
+        session: "S-operator",
+        key: "REQ-1",
+        title: "Dup",
+        detail: "Dup",
+      }),
+    "ALREADY_EXISTS",
+  );
+  errorCode(
+    () =>
+      f.engine.addContractCheck({
+        task: t.task.id,
+        session: "S-operator",
+        key: "ACC-bad",
+        title: "Empty argv",
+        argv: [],
+        reqKeys: ["REQ-1"],
+      }),
+    "INVALID_INPUT",
+  );
+  errorCode(
+    () =>
+      f.engine.addContractCheck({
+        task: t.task.id,
+        session: "S-operator",
+        key: "ACC-bad",
+        title: "Traversal cwd",
+        argv: ["bun", "test"],
+        cwd: "../escape",
+        reqKeys: ["REQ-1"],
+      }),
+    "INVALID_INPUT",
+  );
+  errorCode(
+    () =>
+      f.engine.addContractCheck({
+        task: t.task.id,
+        session: "S-operator",
+        key: "ACC-bad",
+        title: "Unknown req",
+        argv: ["bun", "test"],
+        reqKeys: ["REQ-999"],
+      }),
+    "NOT_FOUND",
+  );
+  // Optional check cannot cover a mandatory requirement.
+  f.engine.addContractCheck({
+    task: t.task.id,
+    session: "S-operator",
+    key: "ACC-opt",
+    title: "Optional only",
+    argv: ["bun", "test"],
+    reqKeys: ["REQ-1"],
+    mandatory: false,
+  });
+  errorCode(
+    () =>
+      f.engine.sealContract({
+        task: t.task.id,
+        session: "S-operator",
+        expectedDraftVersion: 2,
+        expectedVersion: 2,
+      }),
+    "INVALID_INPUT",
+  );
+  errorCode(
+    () =>
+      f.engine.removeContractCheck({
+        task: t.task.id,
+        session: "S-operator",
+        key: "ACC-opt",
+        expectedDraftVersion: 1,
+      }),
+    "STALE_DRAFT",
+  );
+  // Pause blocks contract edits; resume unblocks.
+  f.engine.setTaskPaused({
+    task: t.task.id,
+    paused: true,
+    expectedVersion: 2,
+    reason: "hold",
+  });
+  errorCode(
+    () =>
+      f.engine.removeContractCheck({
+        task: t.task.id,
+        session: "S-operator",
+        key: "ACC-opt",
+        expectedDraftVersion: 2,
+      }),
+    "WRONG_STAGE",
+  );
+  f.engine.setTaskPaused({
+    task: t.task.id,
+    paused: false,
+    expectedVersion: 3,
+    reason: "continue",
+  });
+  f.engine.removeContractCheck({
+    task: t.task.id,
+    session: "S-operator",
+    key: "ACC-opt",
+    expectedDraftVersion: 2,
+  });
+  f.engine.addContractCheck({
+    task: t.task.id,
+    session: "S-operator",
+    key: "ACC-1",
+    title: "Mandatory",
+    argv: ["bun", "test"],
+    reqKeys: ["REQ-1"],
+  });
+  errorCode(
+    () =>
+      f.engine.sealContract({
+        task: t.task.id,
+        session: "S-operator",
+        expectedDraftVersion: 4,
+        expectedVersion: 2,
+      }),
+    "VERSION_CONFLICT",
+  );
+});
+
+test("migration 2 triggers enforce immutability, cross-task isolation, and assignment state guards", () => {
+  const f = createFixture();
+  const t = setupTeam(f);
+  const t2 = f.engine.createTask({
+    project: t.project.id,
+    title: "Other task",
+    goal: "Separate scope",
+    lane: "patch",
+  });
+  f.engine.startContractDraft({ task: t.task.id, session: "S-operator" });
+  f.engine.addContractRequirement({
+    task: t.task.id,
+    session: "S-operator",
+    key: "REQ-1",
+    title: "R1",
+    detail: "D1",
+  });
+  f.engine.addContractCheck({
+    task: t.task.id,
+    session: "S-operator",
+    key: "ACC-1",
+    title: "C1",
+    argv: ["bun", "test"],
+    reqKeys: ["REQ-1"],
+  });
+  const sealed = f.engine.sealContract({
+    task: t.task.id,
+    session: "S-operator",
+    expectedDraftVersion: 2,
+    expectedVersion: 0,
+  });
+  expect(() =>
+    f.engine.store.db.query("UPDATE contracts SET goal='forged'").run(),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db.query("DELETE FROM contracts").run(),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db.query("UPDATE requirements SET title='forged'").run(),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db.query("DELETE FROM acceptance_checks").run(),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE contract_drafts SET status='editing'")
+      .run(),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query(
+        "INSERT INTO contract_draft_reqs(draft_id,req_key,title,detail,mandatory) SELECT id,'REQ-2','late','nope',1 FROM contract_drafts LIMIT 1",
+      )
+      .run(),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE tasks SET current_contract_id=? WHERE id=?")
+      .run(sealed.contract.id, t2.id),
+  ).toThrow();
+
+  // Assignment cannot be resurrected or have lease_epoch rewritten.
+  const a = f.engine.assign({
+    task: t2.id,
+    session: t.builderSession.id,
+    role: "builder",
+    expectedVersion: 0,
+  });
+  f.engine.revoke({
+    task: t2.id,
+    role: "builder",
+    expectedVersion: 1,
+    reason: "revoked",
+  });
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE assignments SET status='active' WHERE id=?")
+      .run(a.id),
+  ).toThrow();
+  expect(() =>
+    f.engine.store.db
+      .query("UPDATE assignments SET lease_epoch=99 WHERE id=?")
+      .run(a.id),
   ).toThrow();
 });

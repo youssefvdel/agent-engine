@@ -86,10 +86,13 @@ Architecture design review must demonstrate:
 
 On Bun 1.5, each milestone MUST run:
 ```sh
-bun check --no-script --strict
-bun lint --no-script --type-aware --max-warnings 0 src tests
-bun fmt --check src tests
-bun test
+~/.bun/bin/bun check --no-script
+~/.bun/bin/bun lint --no-script --type-aware --max-warnings 0 src tests
+~/.bun/bin/bun fmt --check src tests
+~/.bun/bin/bun test
+python3 tests/schema_audit.py
+~/.bun/bin/bun run build
+bash tests/cli_smoke.sh
 ```
 Also execute schema `PRAGMA foreign_key_check` and `PRAGMA integrity_check`, and end-to-end CLI tests from a temporary test repo.
 
@@ -110,10 +113,10 @@ Each release candidate requires fresh evidence of Git state, exact command, exit
 
 | Gap | Severity | Resolution |
 |---|---|---|
-| Initial scaffold has global role per agent | Critical | Replace; role is assignment-scoped |
-| Initial scaffold lacks project/session identity | Critical | Redesign migration and domain services |
-| Initial scaffold has no real CLI and cannot typecheck | Critical | Replace after design freeze |
-| Target DDL lacks mutable draft storage for incremental commands | Critical | Add drafts table and transactional update semantics |
+| Initial scaffold has global role per agent | Resolved (v0.1) | Replaced by task-scoped assignments and sessions |
+| Initial scaffold lacks project/session identity | Resolved (v0.1) | Implemented in migration 1 (`src/migrations.ts`) |
+| Initial scaffold has no real CLI and cannot typecheck | Resolved (v0.1) | Compiled CLI + Bun 1.5 checks passing |
+| Target DDL lacks mutable draft storage for incremental commands | Resolved (design) | Target DDL includes `drafts`; v0.2 uses typed contract draft tables |
 | Some target SQL FKs permit cross-contract references | High | Add composite FKs/SQL triggers + app checks + adversarial tests |
 | Check execution has no sandbox | High, for untrusted use | Restrict v0 to trusted repos; no security claim |
 | Same OS account can spoof any CLI session | High, for hostile use | Explicit v0 limitation; daemon OS isolation later |

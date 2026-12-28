@@ -137,27 +137,29 @@ I24 A rejected or canceled branch of work never becomes implicitly approved afte
 
 ## 8. Errors and domain guarantees
 
-- Input validation: closed JSON schemas, length limits, enum limits, integer bounds, exact protocol versions.
+- Input validation: closed runtime schemas, length limits, enum limits, integer bounds, exact protocol versions.
 - Concurrency: optimistic `--if-version` on mutable task operations + SQL unique/partial indexes and immediate transactions.
 - Acknowledge at-least-once delivery; do not promise exactly-once across subprocesses or network.
-- Structured failures: `INVALID_INPUT`, `NOT_FOUND`, `ROLE_DENIED`, `WRONG_STAGE`, `VERSION_CONFLICT`, `STALE_ARTIFACT`, `STALE_SNAPSHOT`, `CHECK_FAILED`, `LEASE_EXPIRED`, `BUSY_RETRY`, `IO_FAILURE`, `SCHEMA_MISMATCH`.
+- Structured failures (canonical codes in `src/errors.ts`): `USAGE`, `INVALID_INPUT`, `NOT_INITIALIZED`, `NOT_FOUND`, `ALREADY_EXISTS`, `WRONG_STAGE`, `ROLE_TAKEN`, `VERSION_CONFLICT`, `STALE_DRAFT`, `STALE_ARTIFACT`, `STALE_SNAPSHOT`, `MISSING_EVIDENCE`, `LEASE_EXPIRED`, `ROLE_DENIED`, `SESSION_REQUIRED`, `IDEMPOTENCY_CONFLICT`, `RECIPIENT_DENIED`, `CHECK_FAILED`, `GIT_ERROR`, `SCHEMA_MISMATCH`, `CONSTRAINT_VIOLATION`, `DB_BUSY`, `IO_FAILURE`, `INTERNAL`.
 - For operator-driven task edits, return the resulting exact revision/next step; never silently override another writer.
 
 ## 9. Why a CLI first, not MCP first?
 
-A terminal-capable agent can execute commands immediately:
+A terminal-capable agent executes compact plain-text commands directly (matching `src/cli.ts` — no default JSON or YAML):
 ```bash
-meldrail next --task T-42 --json
-meldrail message send --to judge-1 --task T-42 --text "Implementation ready"
-cat <<'JSON' | meldrail artifact submit --task T-42 --kind plan --input - --if-version 8 --json
-{"schema_version":1,"summary":"...","steps":[]}
-JSON
+meldrail task next T-42 --session S-1
+meldrail message send --session S-1 --to S-2 --task T-42 --text "Implementation ready" --key k1
+meldrail contract show T-42
 ```
-These examples illustrate the interface; command names/versions remain provisional until the CLI spec is frozen. A future MCP adapter maps these actions to typed tools without changing the core.
+Future `--format=json` is opt-in for integrations only. A future MCP adapter maps these actions to typed tools without changing the core.
 
 ## 10. Architecture review outcome
 
-**Accepted:** CLI-first, local SQLite/WAL, append-only events, immutable revisions, role assignments, structured errors, bounded evidence and explicit limitations.
+**Accepted (updated 2026-12-28, decisions D1–D8):**
+- 2-repo topology: `agent-engine` (code + future adapter) separate from `~/.config/opencode` (live personal config); `agent-design` archived after migrating useful references.
+- Two explicit task lanes (`patch` and `feature`) so small fixes do not run through unnecessary research/plan bureaucracy.
+- CLI-first compact plain text (`--to` for target, `--session` / `MELDRAIL_SESSION` exclusively for caller), local SQLite/WAL, append-only events, immutable revisions, monotonic `lease_epoch`, single live role per `(task, session)`, persisted `machine-id`, and `git_common_dir` repository identity.
+- Incremental vertical-slice migrations (never deploying all 29 target tables upfront).
 
 **Unresolved, blocked from production release:**
 - Final product and package name, domain/trademark clearance.
@@ -166,4 +168,4 @@ These examples illustrate the interface; command names/versions remain provision
 - Secure execution of untrusted repository tests (requires sandbox; first release accepts only trusted local repos).
 - Supply-chain review of runtime dependencies and future native integrations.
 
-Related documents: `DATA_MODEL.md`, `CLI_PROTOCOL.md`, `WORKFLOWS.md`, `SECURITY_RECOVERY.md`, `TRACEABILITY.md`, and `../db/schema-target.sql`.
+Related documents: `DATA_MODEL.md`, `CLI_PROTOCOL.md`, `WORKFLOWS.md`, `SECURITY_RECOVERY.md`, `TRACEABILITY.md`, `ARCHITECTURE_REVIEW.md`, and `../db/schema-target.sql`.

@@ -3,9 +3,9 @@
 A **CLI-first** coordination kernel for AI engineering agents. TypeScript + Bun 1.5 + local SQLite.
 
 **Pre-alpha, v0.1 foundation — not a finished autonomous coding system.**
-Today it registers Git projects, agent sessions and task-scoped roles; it stores durable messages and compact inboxes, supports ACK, assignment revocation, events and duplicate-safe sends.
+Today it registers Git projects, agent sessions and task-scoped roles; it stores durable messages and compact inboxes, supports ACK, assignment revocation/release, task cancel/pause/resume, cursor pagination, versioned contract drafts with argv checks and atomic sealing (`patch` and `feature` lanes), sequential migrations with `VACUUM INTO` backups, events and duplicate-safe sends.
 
-The full future architecture is documented but **not implemented**. In particular, contract/plan drafting, independent plan/work reviews, executing acceptance checks, and verified/delivered state transitions are future vertical slices.
+The remaining future workflow slices (research/plan submission, independent plan/work reviews, detached-worktree check runner, and verified/delivered gates) are documented but **not implemented**.
 
 ## Why this exists
 
@@ -103,7 +103,7 @@ We also tested an optional smaller executable with `bun compile --trim src/cli.t
 - [Requirements ↔ tests, gap register](docs/TRACEABILITY.md)
 - [Top-down / bottom-up design audit](docs/ARCHITECTURE_REVIEW.md)
 
-The actual v0.1 migration is smaller and embedded in [src/migrations.ts](src/migrations.ts); adding unused target tables prematurely would be architectural overhead.
+The actual deployed migrations are smaller and embedded in [src/migrations.ts](src/migrations.ts) (v1 foundation + v2 contracts); adding unused target tables prematurely would be architectural overhead.
 
 ## Next engineering slices
 

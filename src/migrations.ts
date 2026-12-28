@@ -125,8 +125,154 @@ CREATE TRIGGER immutable_session_identity BEFORE UPDATE OF id,agent_id ON sessio
 CREATE TRIGGER immutable_binding_owner BEFORE UPDATE OF project_id ON repository_bindings BEGIN SELECT RAISE(ABORT,'immutable binding owner'); END;
 `;
 
+/** Migration 2: typed contract drafts, immutable sealed contracts,
+ * requirements, argv acceptance checks, task lanes/pause, and assignment guards.
+ */
+export const MIGRATION_2_CONTRACTS = `
+ALTER TABLE tasks ADD COLUMN lane TEXT NOT NULL DEFAULT 'feature' CHECK(lane IN ('patch','feature'));
+ALTER TABLE tasks ADD COLUMN paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1));
+
+CREATE TABLE contracts (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  revision INTEGER NOT NULL CHECK(revision>0),
+  goal TEXT NOT NULL CHECK(length(goal) BETWEEN 1 AND 16000),
+  research_waived INTEGER NOT NULL DEFAULT 0 CHECK(research_waived IN (0,1)),
+  waiver_reason TEXT,
+  digest TEXT NOT NULL CHECK(length(digest)=64),
+  sealed_by_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  sealed_at TEXT NOT NULL,
+  UNIQUE(task_id,revision),
+  CHECK((research_waived=0 AND waiver_reason IS NULL) OR
+        (research_waived=1 AND waiver_reason IS NOT NULL AND length(waiver_reason) BETWEEN 1 AND 500))
+) STRICT;
+
+ALTER TABLE tasks ADD COLUMN current_contract_id TEXT REFERENCES contracts(id) ON DELETE RESTRICT;
+
+CREATE TABLE contract_drafts (
+  id TEXT NOT NULL PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+  owner_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'editing' CHECK(status IN ('editing','sealed','abandoned')),
+  version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),
+  goal TEXT NOT NULL CHECK(length(goal) BETWEEN 1 AND 16000),
+  research_waived INTEGER NOT NULL DEFAULT 0 CHECK(research_waived IN (0,1)),
+  waiver_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK((research_waived=0 AND waiver_reason IS NULL) OR
+        (research_waived=1 AND waiver_reason IS NOT NULL AND length(waiver_reason) BETWEEN 1 AND 500))
+) STRICT;
+CREATE UNIQUE INDEX ux_one_active_contract_draft ON contract_drafts(task_id)
+ WHERE status='editing';
+
+CREATE TABLE contract_draft_reqs (
+  draft_id TEXT NOT NULL REFERENCES contract_drafts(id) ON DELETE CASCADE,
+  req_key TEXT NOT NULL CHECK(length(req_key) BETWEEN 1 AND 40),
+  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
+  detail TEXT NOT NULL CHECK(length(detail) BETWEEN 1 AND 4000),
+  mandatory INTEGER NOT NULL DEFAULT 1 CHECK(mandatory IN (0,1)),
+  PRIMARY KEY(draft_id,req_key)
+) STRICT;
+
+CREATE TABLE contract_draft_checks (
+  draft_id TEXT NOT NULL REFERENCES contract_drafts(id) ON DELETE CASCADE,
+  check_key TEXT NOT NULL CHECK(length(check_key) BETWEEN 1 AND 40),
+  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
+  argv_json TEXT NOT NULL CHECK(json_valid(argv_json) AND json_type(argv_json)='array' AND json_array_length(argv_json)>0 AND length(argv_json)<=4096),
+  cwd_rel TEXT NOT NULL DEFAULT '.' CHECK(length(cwd_rel) BETWEEN 1 AND 500),
+  timeout_sec INTEGER NOT NULL DEFAULT 60 CHECK(timeout_sec BETWEEN 1 AND 600),
+  mandatory INTEGER NOT NULL DEFAULT 1 CHECK(mandatory IN (0,1)),
+  req_keys_json TEXT NOT NULL CHECK(json_valid(req_keys_json) AND json_type(req_keys_json)='array' AND length(req_keys_json)<=2048),
+  PRIMARY KEY(draft_id,check_key)
+) STRICT;
+
+CREATE TABLE requirements (
+  id TEXT NOT NULL PRIMARY KEY,
+  contract_id TEXT NOT NULL REFERENCES contracts(id) ON DELETE RESTRICT,
+  req_key TEXT NOT NULL CHECK(length(req_key) BETWEEN 1 AND 40),
+  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
+  detail TEXT NOT NULL CHECK(length(detail) BETWEEN 1 AND 4000),
+  mandatory INTEGER NOT NULL CHECK(mandatory IN (0,1)),
+  UNIQUE(contract_id,req_key),
+  UNIQUE(contract_id,id)
+) STRICT;
+
+CREATE TABLE acceptance_checks (
+  id TEXT NOT NULL PRIMARY KEY,
+  contract_id TEXT NOT NULL REFERENCES contracts(id) ON DELETE RESTRICT,
+  check_key TEXT NOT NULL CHECK(length(check_key) BETWEEN 1 AND 40),
+  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
+  argv_json TEXT NOT NULL CHECK(json_valid(argv_json) AND json_type(argv_json)='array' AND json_array_length(argv_json)>0 AND length(argv_json)<=4096),
+  cwd_rel TEXT NOT NULL CHECK(length(cwd_rel) BETWEEN 1 AND 500),
+  timeout_sec INTEGER NOT NULL CHECK(timeout_sec BETWEEN 1 AND 600),
+  mandatory INTEGER NOT NULL CHECK(mandatory IN (0,1)),
+  definition_sha256 TEXT NOT NULL CHECK(length(definition_sha256)=64),
+  UNIQUE(contract_id,check_key),
+  UNIQUE(contract_id,id)
+) STRICT;
+
+CREATE TABLE check_requirements (
+  contract_id TEXT NOT NULL,
+  check_id TEXT NOT NULL,
+  requirement_id TEXT NOT NULL,
+  PRIMARY KEY(check_id,requirement_id),
+  FOREIGN KEY(contract_id,check_id) REFERENCES acceptance_checks(contract_id,id) ON DELETE RESTRICT,
+  FOREIGN KEY(contract_id,requirement_id) REFERENCES requirements(contract_id,id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TRIGGER immutable_contract_update BEFORE UPDATE ON contracts BEGIN SELECT RAISE(ABORT,'immutable contract'); END;
+CREATE TRIGGER immutable_contract_delete BEFORE DELETE ON contracts BEGIN SELECT RAISE(ABORT,'immutable contract'); END;
+CREATE TRIGGER immutable_requirement_update BEFORE UPDATE ON requirements BEGIN SELECT RAISE(ABORT,'immutable requirement'); END;
+CREATE TRIGGER immutable_requirement_delete BEFORE DELETE ON requirements BEGIN SELECT RAISE(ABORT,'immutable requirement'); END;
+CREATE TRIGGER immutable_check_update BEFORE UPDATE ON acceptance_checks BEGIN SELECT RAISE(ABORT,'immutable check'); END;
+CREATE TRIGGER immutable_check_delete BEFORE DELETE ON acceptance_checks BEGIN SELECT RAISE(ABORT,'immutable check'); END;
+CREATE TRIGGER immutable_check_req_update BEFORE UPDATE ON check_requirements BEGIN SELECT RAISE(ABORT,'immutable check link'); END;
+CREATE TRIGGER immutable_check_req_delete BEFORE DELETE ON check_requirements BEGIN SELECT RAISE(ABORT,'immutable check link'); END;
+
+CREATE TRIGGER guard_contract_draft_update BEFORE UPDATE ON contract_drafts
+BEGIN
+  SELECT RAISE(ABORT,'sealed or abandoned draft is immutable') WHERE OLD.status IN ('sealed','abandoned');
+  SELECT RAISE(ABORT,'immutable draft identity') WHERE NEW.id<>OLD.id OR NEW.task_id<>OLD.task_id OR NEW.owner_session_id<>OLD.owner_session_id;
+END;
+CREATE TRIGGER guard_contract_draft_req_insert BEFORE INSERT ON contract_draft_reqs
+WHEN (SELECT status FROM contract_drafts WHERE id=NEW.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_contract_draft_req_update BEFORE UPDATE ON contract_draft_reqs
+WHEN (SELECT status FROM contract_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_contract_draft_req_delete BEFORE DELETE ON contract_draft_reqs
+WHEN (SELECT status FROM contract_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_contract_draft_check_insert BEFORE INSERT ON contract_draft_checks
+WHEN (SELECT status FROM contract_drafts WHERE id=NEW.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_contract_draft_check_update BEFORE UPDATE ON contract_draft_checks
+WHEN (SELECT status FROM contract_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_contract_draft_check_delete BEFORE DELETE ON contract_draft_checks
+WHEN (SELECT status FROM contract_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+
+CREATE TRIGGER guard_task_contract_scope BEFORE UPDATE OF current_contract_id ON tasks
+WHEN NEW.current_contract_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM contracts WHERE id=NEW.current_contract_id AND task_id=NEW.id)
+BEGIN SELECT RAISE(ABORT,'contract does not belong to task'); END;
+
+CREATE TRIGGER guard_assignment_identity_and_transition BEFORE UPDATE ON assignments
+BEGIN
+  SELECT RAISE(ABORT,'immutable assignment identity')
+   WHERE NEW.id<>OLD.id OR NEW.task_id<>OLD.task_id OR NEW.session_id<>OLD.session_id OR NEW.role<>OLD.role OR NEW.lease_epoch<>OLD.lease_epoch;
+  SELECT RAISE(ABORT,'terminal assignment cannot transition')
+   WHERE OLD.status IN ('released','expired','revoked') AND NEW.status<>OLD.status;
+  SELECT RAISE(ABORT,'active assignment cannot revert to offered')
+   WHERE OLD.status='active' AND NEW.status='offered';
+END;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "foundation", sql: INITIAL_SCHEMA },
+  { version: 2, name: "contracts", sql: MIGRATION_2_CONTRACTS },
 ];
 
 export const SCHEMA_VERSION: number =
