@@ -202,3 +202,24 @@ test("role-scoped namespaces hand off tasks automatically with tail inbox notice
     "bk explore <command>",
   );
 });
+
+test("legacy flat commands and lead duplicates are rejected", async () => {
+  const f = makeFixture();
+  for (const [legacy, expectedHint] of [
+    ["start", "bk lead start"],
+    ["task", "bk lead task"],
+    ["contract", "bk lead contract"],
+    ["project", "bk lead project"],
+    ["research", "bk explore"],
+    ["work", "bk build"],
+    ["check", "bk build check"],
+  ] as const) {
+    expect(() => dispatch([legacy], f.home)).toThrow(expectedHint);
+    await expect(dispatchAsync([legacy], f.home)).rejects.toThrow(expectedHint);
+  }
+  expect(() => dispatch(["lead", "graph"], f.home)).toThrow("Unknown command");
+  expect(() => dispatch(["lead", "assign"], f.home)).toThrow("Unknown command");
+  expect(() => dispatch(["lead", "deliver"], f.home)).toThrow(
+    "Unknown command",
+  );
+});

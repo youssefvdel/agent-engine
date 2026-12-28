@@ -755,7 +755,7 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
   expect(staleWarn).toContain("stale_runs=1");
   expect(staleWarn).toContain("\nWARN stale_runs=1");
   expect(staleWarn).toContain("\nNEXT bk check recover");
-  expect(dispatch(["check", "recover", task.id], f.home)).toBe(
+  expect(dispatch(["build", "check", "recover", task.id], f.home)).toBe(
     "OK recovered=1",
   );
 
@@ -809,9 +809,10 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     lane: "feature",
   });
 
-  dispatch(["contract", "start", task.id], f.home);
+  dispatch(["lead", "contract", "start", task.id], f.home);
   dispatch(
     [
+      "lead",
       "contract",
       "req",
       "add",
@@ -829,6 +830,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   );
   dispatch(
     [
+      "lead",
       "contract",
       "check",
       "add",
@@ -850,6 +852,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   );
   dispatch(
     [
+      "lead",
       "contract",
       "seal",
       task.id,
@@ -870,6 +873,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     const curVer = f.engine.task(task.id).version;
     dispatch(
       [
+        "lead",
         "task",
         "assign",
         task.id,
@@ -883,7 +887,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
       f.home,
     );
     dispatch(
-      ["task", "claim", task.id, "--role", roleName, "--session", sid],
+      ["lead", "task", "claim", task.id, "--role", roleName, "--session", sid],
       f.home,
     );
   }
@@ -891,7 +895,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   // 1. research submit --key
   dispatch(
     [
-      "research",
+      "explore",
       "add",
       task.id,
       "--key",
@@ -909,7 +913,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   );
   const resVer = f.engine.task(task.id).version;
   const resArgs = [
-    "research",
+    "explore",
     "submit",
     task.id,
     "--summary",
@@ -930,7 +934,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     () =>
       dispatch(
         [
-          "research",
+          "explore",
           "submit",
           task.id,
           "--summary",
@@ -1038,7 +1042,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   execFileSync("git", ["-C", f.repo, "commit", "-qm", "v2"]);
   const workVer1 = f.engine.task(task.id).version;
   const workArgs1 = [
-    "work",
+    "build",
     "submit",
     task.id,
     "--summary",
@@ -1056,11 +1060,13 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   expect(dispatch(workArgs1, f.home)).toBe(workOut1);
 
   await dispatchAsync(
-    ["check", "run", task.id, "--all", "--session", sBuild],
+    ["build", "check", "run", task.id, "--all", "--session", sBuild],
     f.home,
   );
   // Replay work submit after stage advanced to work_review!
-  expect(dispatch(workArgs1, f.home)).toBe(workOut1);
+  expect(dispatch(workArgs1, f.home).split("\n")[0]).toBe(
+    workOut1.split("\n")[0],
+  );
 
   // 4. review reject --key
   const rejVer = f.engine.task(task.id).version;
@@ -1114,7 +1120,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   const workVer2 = f.engine.task(task.id).version;
   const workOut2 = dispatch(
     [
-      "work",
+      "build",
       "submit",
       task.id,
       "--summary",
@@ -1146,7 +1152,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     f.home,
   );
   await dispatchAsync(
-    ["check", "run", task.id, "--all", "--session", sBuild],
+    ["build", "check", "run", task.id, "--all", "--session", sBuild],
     f.home,
   );
 
@@ -1171,6 +1177,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   // 6. task deliver --key
   const delVer = f.engine.task(task.id).version;
   const delArgs = [
+    "lead",
     "task",
     "deliver",
     task.id,
@@ -1196,7 +1203,16 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     ["judge", sJudge],
   ] as const) {
     dispatch(
-      ["task", "release", task.id, "--role", roleName, "--session", sid],
+      [
+        "lead",
+        "task",
+        "release",
+        task.id,
+        "--role",
+        roleName,
+        "--session",
+        sid,
+      ],
       f.home,
     );
     dispatch(
@@ -1205,18 +1221,25 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     );
   }
 
-  expect(dispatch(resArgs, f.home)).toBe(resOut1);
-  expect(dispatch(planArgs, f.home)).toBe(planOut1);
-  expect(dispatch(planApproveArgs, f.home)).toBe(planApproveOut);
-  expect(dispatch(workArgs1, f.home)).toBe(workOut1);
-  expect(dispatch(rejArgs, f.home)).toBe(rejOut);
-  expect(dispatch(appArgs, f.home)).toBe(appOut);
-  expect(dispatch(delArgs, f.home)).toBe(delOut);
+  expect(dispatch(resArgs, f.home).split("\n")[0]).toBe(resOut1.split("\n")[0]);
+  expect(dispatch(planArgs, f.home).split("\n")[0]).toBe(
+    planOut1.split("\n")[0],
+  );
+  expect(dispatch(planApproveArgs, f.home).split("\n")[0]).toBe(
+    planApproveOut.split("\n")[0],
+  );
+  expect(dispatch(workArgs1, f.home).split("\n")[0]).toBe(
+    workOut1.split("\n")[0],
+  );
+  expect(dispatch(rejArgs, f.home).split("\n")[0]).toBe(rejOut.split("\n")[0]);
+  expect(dispatch(appArgs, f.home).split("\n")[0]).toBe(appOut.split("\n")[0]);
+  expect(dispatch(delArgs, f.home).split("\n")[0]).toBe(delOut.split("\n")[0]);
 
   expectBitDeskError(
     () =>
       dispatch(
         [
+          "lead",
           "task",
           "deliver",
           task.id,

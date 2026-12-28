@@ -55,8 +55,8 @@ export function roleHelp(category: RoleCategory): string {
     case "lead":
       return `bk lead <command> (orchestrator lane)
   inbox [--project ID] [--session ID]
-  next [TASK] --session ID
-  start ... | task ... | contract ... | graph --project ID | deliver [TASK] ...`;
+  next [TASK] --session ID | claim [TASK] --session ID
+  start ... | task ... | contract ... | project ...`;
     case "explore":
       return `bk explore <command> (explorer lane)
   inbox [--project ID] [--session ID]
@@ -97,7 +97,29 @@ export function rewriteRoleArgs(args: string[]): {
   category: RoleCategory;
   targetArgs: string[];
 } | null {
-  const [group, action, ...rest] = args;
+  const prefix: string[] = [];
+  let idx = 0;
+  while (idx < args.length) {
+    const cur = args[idx]!;
+    if (cur === "--") break;
+    if (cur.startsWith("--")) {
+      prefix.push(cur);
+      idx++;
+      if (
+        !cur.includes("=") &&
+        idx < args.length &&
+        !args[idx]!.startsWith("--")
+      ) {
+        prefix.push(args[idx]!);
+        idx++;
+      }
+      continue;
+    }
+    break;
+  }
+  const group = args[idx];
+  const action = args[idx + 1];
+  const rest = [...prefix, ...args.slice(idx + 2)];
   if (!group || !isRoleCategory(group) || !action) return null;
   if (action === "inbox" || action === "next" || action === "help") return null;
   if (action === "claim") return null;
@@ -129,9 +151,6 @@ export function rewriteRoleArgs(args: string[]): {
       action === "project"
     ) {
       return { category: group, targetArgs: [action, ...rest] };
-    }
-    if (action === "graph" || action === "deliver" || action === "assign") {
-      return { category: group, targetArgs: ["task", action, ...rest] };
     }
   }
   return null;

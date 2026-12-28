@@ -597,7 +597,7 @@ export function buildToolDefinitions(
         const session = resolveSessionArg(raw.session, options.defaultSession);
         if (!session.ok) return { content: session.error };
         const argv = [
-          "work",
+          "build",
           "submit",
           task.value,
           "--summary",
@@ -667,7 +667,7 @@ export function buildToolDefinitions(
             content: "ERR USAGE pass either check or all=true, not both",
           };
         }
-        const argv = ["check", "run", task.value];
+        const argv = ["build", "check", "run", task.value];
         if (hasAll) {
           argv.push("--all");
         } else {

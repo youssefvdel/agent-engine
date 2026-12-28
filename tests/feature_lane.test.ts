@@ -207,13 +207,21 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   let tVer = f.engine.task(task.id).version;
   expect(
     dispatch(
-      ["contract", "start", task.id, "--session", team.sessions.orchestrator],
+      [
+        "lead",
+        "contract",
+        "start",
+        task.id,
+        "--session",
+        team.sessions.orchestrator,
+      ],
       f.home,
     ),
   ).toContain("OK draft=");
   expect(
     dispatch(
       [
+        "lead",
         "contract",
         "req",
         "add",
@@ -235,6 +243,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   expect(
     dispatch(
       [
+        "lead",
         "contract",
         "check",
         "add",
@@ -260,6 +269,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   expect(
     dispatch(
       [
+        "lead",
         "contract",
         "seal",
         task.id,
@@ -284,7 +294,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   expect(
     dispatch(
       [
-        "research",
+        "explore",
         "add",
         task.id,
         "--key",
@@ -299,14 +309,14 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
         team.sessions.explorer,
       ],
       f.home,
-    ),
+    ).split("\n")[0],
   ).toBe(
     `OK draft=${f.engine.store.db.query<{ id: string }, [string]>("SELECT id FROM research_drafts WHERE task_id=?").get(task.id)!.id} version=1`,
   );
   tVer = f.engine.task(task.id).version;
   const rsOut = dispatch(
     [
-      "research",
+      "explore",
       "submit",
       task.id,
       "--summary",
@@ -424,7 +434,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   tVer = f.engine.task(task.id).version;
   const workOut = dispatch(
     [
-      "work",
+      "build",
       "submit",
       task.id,
       "--summary",
@@ -449,7 +459,15 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   expect(checkNext(team.sessions.builder, "verifying")).toContain("check run");
   expect(checkNext(team.sessions.explorer, "verifying")).toContain("WAIT");
   const checkOut = await dispatchAsync(
-    ["check", "run", task.id, "--all", "--session", team.sessions.builder],
+    [
+      "build",
+      "check",
+      "run",
+      task.id,
+      "--all",
+      "--session",
+      team.sessions.builder,
+    ],
     f.home,
   );
   expect(checkOut).toContain("stage=work_review");
@@ -486,6 +504,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   expect(
     dispatch(
       [
+        "lead",
         "task",
         "deliver",
         task.id,
@@ -979,6 +998,7 @@ test("contract start --revise + seal rev>=2 invalidates plans/work, abandons dra
   // Orchestrator starts contract revision via CLI
   const reviseOut = dispatch(
     [
+      "lead",
       "contract",
       "start",
       task.id,

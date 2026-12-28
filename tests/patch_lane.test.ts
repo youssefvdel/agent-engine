@@ -1029,7 +1029,7 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
   // work submit via CLI with --key
   const workOut = dispatch(
     [
-      "work",
+      "build",
       "submit",
       s.task.id,
       "--summary",
@@ -1043,12 +1043,12 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
     ],
     f.home,
   );
-  expect(workOut.split("\n")).toHaveLength(1);
+  expect(workOut.split("\n")[0]).toContain("OK work=");
   expect(workOut).toContain("stage=verifying");
   const workId = workOut.match(/work=([^ ]+)/)![1]!;
 
   // check list + task next in verifying
-  const listOut = dispatch(["check", "list", s.task.id], f.home);
+  const listOut = dispatch(["build", "check", "list", s.task.id], f.home);
   expect(listOut).toContain("CHECK ACC-1 mandatory=1 status=queued");
   const nextVerify = dispatch(
     ["next", s.task.id, "--session", s.builderSession.id],
@@ -1059,16 +1059,24 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
 
   // check run --all via dispatchAsync
   const runOut = await dispatchAsync(
-    ["check", "run", s.task.id, "--all", "--session", s.builderSession.id],
+    [
+      "build",
+      "check",
+      "run",
+      s.task.id,
+      "--all",
+      "--session",
+      s.builderSession.id,
+    ],
     f.home,
   );
-  expect(runOut.split("\n")).toHaveLength(1);
+  expect(runOut.split("\n")[0]).toContain("OK checks=");
   expect(runOut).toContain("passed=1 failed=0 stage=work_review");
 
   // Replay work submit AFTER task moved to work_review!
   const replayWorkOut = dispatch(
     [
-      "work",
+      "build",
       "submit",
       s.task.id,
       "--summary",
@@ -1082,7 +1090,7 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
     ],
     f.home,
   );
-  expect(replayWorkOut).toBe(workOut);
+  expect(replayWorkOut.split("\n")[0]).toBe(workOut.split("\n")[0]);
 
   // check show & review show <= 4 lines
   const runId = f.engine.checkList({ task: s.task.id })[0]!.latestRun!.id;
@@ -1138,6 +1146,7 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
   const deliverVer = f.engine.task(s.task.id).version;
   const deliverOut = dispatch(
     [
+      "lead",
       "task",
       "deliver",
       s.task.id,

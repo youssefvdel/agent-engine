@@ -464,12 +464,12 @@ async function runBenchmark(): Promise<BenchmarkReport> {
 
     const rProj = runCliSync(
       bin,
-      ["project", "add", repo, "--name", "BenchRepo"],
+      ["lead", "project", "add", repo, "--name", "BenchRepo"],
       env,
       repo,
     );
     patchSteps.push(
-      recordStep("patch", "project add", ["project", "add"], rProj),
+      recordStep("patch", "project add", ["lead", "project", "add"], rProj),
     );
     const projId = extractField(rProj.stdout, "project");
 
@@ -553,6 +553,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const rTaskP = runCliSync(
       bin,
       [
+        "lead",
         "task",
         "new",
         "--project",
@@ -568,7 +569,12 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     patchSteps.push(
-      recordStep("patch", "task new --lane patch", ["task", "new"], rTaskP),
+      recordStep(
+        "patch",
+        "task new --lane patch",
+        ["lead", "task", "new"],
+        rTaskP,
+      ),
     );
     const taskPatch = extractField(rTaskP.stdout, "task");
 
@@ -576,18 +582,19 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "contract start",
-        ["contract", "start", taskPatch],
-        runCliSync(bin, ["contract", "start", taskPatch], env, repo),
+        ["lead", "contract", "start", taskPatch],
+        runCliSync(bin, ["lead", "contract", "start", taskPatch], env, repo),
       ),
     );
     patchSteps.push(
       recordStep(
         "patch",
         "contract req add",
-        ["contract", "req", "add", taskPatch],
+        ["lead", "contract", "req", "add", taskPatch],
         runCliSync(
           bin,
           [
+            "lead",
             "contract",
             "req",
             "add",
@@ -610,10 +617,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "contract check add",
-        ["contract", "check", "add", taskPatch],
+        ["lead", "contract", "check", "add", taskPatch],
         runCliSync(
           bin,
           [
+            "lead",
             "contract",
             "check",
             "add",
@@ -641,10 +649,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "contract seal",
-        ["contract", "seal", taskPatch],
+        ["lead", "contract", "seal", taskPatch],
         runCliSync(
           bin,
           [
+            "lead",
             "contract",
             "seal",
             taskPatch,
@@ -663,10 +672,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "task assign (builder)",
-        ["task", "assign", taskPatch],
+        ["lead", "task", "assign", taskPatch],
         runCliSync(
           bin,
           [
+            "lead",
             "task",
             "assign",
             taskPatch,
@@ -686,10 +696,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "task claim (builder)",
-        ["task", "claim", taskPatch],
+        ["lead", "task", "claim", taskPatch],
         runCliSync(
           bin,
           [
+            "lead",
             "task",
             "claim",
             taskPatch,
@@ -707,10 +718,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "task assign (judge)",
-        ["task", "assign", taskPatch],
+        ["lead", "task", "assign", taskPatch],
         runCliSync(
           bin,
           [
+            "lead",
             "task",
             "assign",
             taskPatch,
@@ -730,10 +742,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "task claim (judge)",
-        ["task", "claim", taskPatch],
+        ["lead", "task", "claim", taskPatch],
         runCliSync(
           bin,
           [
+            "lead",
             "task",
             "claim",
             taskPatch,
@@ -773,7 +786,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const rWorkP = runCliSync(
       bin,
       [
-        "work",
+        "build",
         "submit",
         taskPatch,
         "--summary",
@@ -787,7 +800,12 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     patchSteps.push(
-      recordStep("patch", "work submit", ["work", "submit", taskPatch], rWorkP),
+      recordStep(
+        "patch",
+        "work submit",
+        ["build", "submit", taskPatch],
+        rWorkP,
+      ),
     );
     const workPatch = extractField(rWorkP.stdout, "work");
 
@@ -809,10 +827,18 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "check run --all",
-        ["check", "run", taskPatch, "--all"],
+        ["build", "check", "run", taskPatch, "--all"],
         runCliSync(
           bin,
-          ["check", "run", taskPatch, "--all", "--session", sesBuilder],
+          [
+            "build",
+            "check",
+            "run",
+            taskPatch,
+            "--all",
+            "--session",
+            sesBuilder,
+          ],
           env,
           repo,
         ),
@@ -856,10 +882,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "patch",
         "task deliver",
-        ["task", "deliver", taskPatch],
+        ["lead", "task", "deliver", taskPatch],
         runCliSync(
           bin,
           [
+            "lead",
             "task",
             "deliver",
             taskPatch,
@@ -918,6 +945,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const rTaskF = runCliSync(
       bin,
       [
+        "lead",
         "task",
         "new",
         "--project",
@@ -933,7 +961,12 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     featSteps.push(
-      recordStep("feature", "task new --lane feature", ["task", "new"], rTaskF),
+      recordStep(
+        "feature",
+        "task new --lane feature",
+        ["lead", "task", "new"],
+        rTaskF,
+      ),
     );
     const taskFeat = extractField(rTaskF.stdout, "task");
 
@@ -941,18 +974,19 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "contract start",
-        ["contract", "start", taskFeat],
-        runCliSync(bin, ["contract", "start", taskFeat], env, repo),
+        ["lead", "contract", "start", taskFeat],
+        runCliSync(bin, ["lead", "contract", "start", taskFeat], env, repo),
       ),
     );
     featSteps.push(
       recordStep(
         "feature",
         "contract req add",
-        ["contract", "req", "add", taskFeat],
+        ["lead", "contract", "req", "add", taskFeat],
         runCliSync(
           bin,
           [
+            "lead",
             "contract",
             "req",
             "add",
@@ -975,10 +1009,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "contract check add",
-        ["contract", "check", "add", taskFeat],
+        ["lead", "contract", "check", "add", taskFeat],
         runCliSync(
           bin,
           [
+            "lead",
             "contract",
             "check",
             "add",
@@ -1006,10 +1041,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "contract seal",
-        ["contract", "seal", taskFeat],
+        ["lead", "contract", "seal", taskFeat],
         runCliSync(
           bin,
           [
+            "lead",
             "contract",
             "seal",
             taskFeat,
@@ -1035,10 +1071,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
         recordStep(
           "feature",
           `task assign (${role})`,
-          ["task", "assign", taskFeat, role],
+          ["lead", "task", "assign", taskFeat, role],
           runCliSync(
             bin,
             [
+              "lead",
               "task",
               "assign",
               taskFeat,
@@ -1058,10 +1095,19 @@ async function runBenchmark(): Promise<BenchmarkReport> {
         recordStep(
           "feature",
           `task claim (${role})`,
-          ["task", "claim", taskFeat, role],
+          ["lead", "task", "claim", taskFeat, role],
           runCliSync(
             bin,
-            ["task", "claim", taskFeat, "--role", role, "--session", ses],
+            [
+              "lead",
+              "task",
+              "claim",
+              taskFeat,
+              "--role",
+              role,
+              "--session",
+              ses,
+            ],
             env,
             repo,
           ),
@@ -1086,11 +1132,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "research add",
-        ["research", "add", taskFeat],
+        ["explore", "add", taskFeat],
         runCliSync(
           bin,
           [
-            "research",
+            "explore",
             "add",
             taskFeat,
             "--key",
@@ -1113,11 +1159,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "research submit",
-        ["research", "submit", taskFeat],
+        ["explore", "submit", taskFeat],
         runCliSync(
           bin,
           [
-            "research",
+            "explore",
             "submit",
             taskFeat,
             "--summary",
@@ -1380,7 +1426,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const rWorkF1 = runCliSync(
       bin,
       [
-        "work",
+        "build",
         "submit",
         taskFeat,
         "--summary",
@@ -1402,10 +1448,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "check run --all (v1)",
-        ["check", "run", taskFeat, "--all"],
+        ["build", "check", "run", taskFeat, "--all"],
         runCliSync(
           bin,
-          ["check", "run", taskFeat, "--all", "--session", sesBuilder],
+          ["build", "check", "run", taskFeat, "--all", "--session", sesBuilder],
           env,
           repo,
         ),
@@ -1491,7 +1537,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const rWorkF2 = runCliSync(
       bin,
       [
-        "work",
+        "build",
         "submit",
         taskFeat,
         "--summary",
@@ -1540,10 +1586,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "check run --all (v2)",
-        ["check", "run", taskFeat, "--all"],
+        ["build", "check", "run", taskFeat, "--all"],
         runCliSync(
           bin,
-          ["check", "run", taskFeat, "--all", "--session", sesBuilder],
+          ["build", "check", "run", taskFeat, "--all", "--session", sesBuilder],
           env,
           repo,
         ),
@@ -1584,10 +1630,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       recordStep(
         "feature",
         "task deliver",
-        ["task", "deliver", taskFeat],
+        ["lead", "task", "deliver", taskFeat],
         runCliSync(
           bin,
           [
+            "lead",
             "task",
             "deliver",
             taskFeat,
@@ -1616,6 +1663,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const rTaskAdv = runCliSync(
       bin,
       [
+        "lead",
         "task",
         "new",
         "--project",
@@ -1636,6 +1684,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "task",
         "assign",
         taskAdv,
@@ -1651,14 +1700,23 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     );
     runCliSync(
       bin,
-      ["task", "claim", taskAdv, "--role", "builder", "--session", sesBuilder],
+      [
+        "lead",
+        "task",
+        "claim",
+        taskAdv,
+        "--role",
+        "builder",
+        "--session",
+        sesBuilder,
+      ],
       env,
       repo,
     );
     const advWrongStage = runCliSync(
       bin,
       [
-        "work",
+        "build",
         "submit",
         taskAdv,
         "--summary",
@@ -1684,13 +1742,21 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     // Seal contract with 2 reqs, 1 check covering both; waive research
     runCliSync(
       bin,
-      ["contract", "start", taskAdv, "--waive-research", "Direct plan test"],
+      [
+        "lead",
+        "contract",
+        "start",
+        taskAdv,
+        "--waive-research",
+        "Direct plan test",
+      ],
       env,
       repo,
     );
     runCliSync(
       bin,
       [
+        "lead",
         "contract",
         "req",
         "add",
@@ -1710,6 +1776,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "contract",
         "req",
         "add",
@@ -1729,6 +1796,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "contract",
         "check",
         "add",
@@ -1752,6 +1820,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "contract",
         "seal",
         taskAdv,
@@ -1768,6 +1837,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "task",
         "assign",
         taskAdv,
@@ -1783,13 +1853,23 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     );
     runCliSync(
       bin,
-      ["task", "claim", taskAdv, "--role", "planner", "--session", sesPlanner],
+      [
+        "lead",
+        "task",
+        "claim",
+        taskAdv,
+        "--role",
+        "planner",
+        "--session",
+        sesPlanner,
+      ],
       env,
       repo,
     );
     runCliSync(
       bin,
       [
+        "lead",
         "task",
         "assign",
         taskAdv,
@@ -1805,7 +1885,16 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     );
     runCliSync(
       bin,
-      ["task", "claim", taskAdv, "--role", "judge", "--session", sesJudge],
+      [
+        "lead",
+        "task",
+        "claim",
+        taskAdv,
+        "--role",
+        "judge",
+        "--session",
+        sesJudge,
+      ],
       env,
       repo,
     );
@@ -1925,7 +2014,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const advDirty = runCliSync(
       bin,
       [
-        "work",
+        "build",
         "submit",
         taskAdv,
         "--summary",
@@ -1955,7 +2044,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const rWorkAdv = runCliSync(
       bin,
       [
-        "work",
+        "build",
         "submit",
         taskAdv,
         "--summary",
@@ -2000,7 +2089,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     // Run checks -> work_review
     runCliSync(
       bin,
-      ["check", "run", taskAdv, "--all", "--session", sesBuilder],
+      ["build", "check", "run", taskAdv, "--all", "--session", sesBuilder],
       env,
       repo,
     );
@@ -2063,6 +2152,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "task",
         "revoke",
         taskAdv,
@@ -2079,6 +2169,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "task",
         "assign",
         taskAdv,
@@ -2094,7 +2185,16 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     );
     runCliSync(
       bin,
-      ["task", "claim", taskAdv, "--role", "judge", "--session", sesBuilder2],
+      [
+        "lead",
+        "task",
+        "claim",
+        taskAdv,
+        "--role",
+        "judge",
+        "--session",
+        sesBuilder2,
+      ],
       env,
       repo,
     );
@@ -2128,6 +2228,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "task",
         "revoke",
         taskAdv,
@@ -2144,6 +2245,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     runCliSync(
       bin,
       [
+        "lead",
         "task",
         "assign",
         taskAdv,
@@ -2159,7 +2261,16 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     );
     runCliSync(
       bin,
-      ["task", "claim", taskAdv, "--role", "judge", "--session", sesJudge],
+      [
+        "lead",
+        "task",
+        "claim",
+        taskAdv,
+        "--role",
+        "judge",
+        "--session",
+        sesJudge,
+      ],
       env,
       repo,
     );
@@ -2198,6 +2309,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     const rTaskRace = runCliSync(
       bin,
       [
+        "lead",
         "task",
         "new",
         "--project",
@@ -2217,6 +2329,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       runCliAsync(
         bin,
         [
+          "lead",
           "task",
           "assign",
           taskRace,
@@ -2233,6 +2346,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       runCliAsync(
         bin,
         [
+          "lead",
           "task",
           "assign",
           taskRace,

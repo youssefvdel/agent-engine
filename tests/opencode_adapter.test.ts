@@ -373,7 +373,10 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
   execFileSync("git", ["-C", repo, "commit", "-qm", "init"]);
 
   dispatch(["init"], home);
-  const projOut = dispatch(["project", "add", repo, "--name", "demo"], home);
+  const projOut = dispatch(
+    ["lead", "project", "add", repo, "--name", "demo"],
+    home,
+  );
   const projId = /project=(\S+)/.exec(projOut)![1]!;
   const builderAgent = /agent=(\S+)/.exec(
     dispatch(
@@ -397,6 +400,7 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
   const taskId = /task=(\S+)/.exec(
     dispatch(
       [
+        "lead",
         "task",
         "new",
         "--project",
@@ -414,6 +418,7 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
 
   dispatch(
     [
+      "lead",
       "task",
       "assign",
       taskId,
@@ -427,11 +432,21 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
     home,
   );
   dispatch(
-    ["task", "claim", taskId, "--role", "builder", "--session", builderSess],
+    [
+      "lead",
+      "task",
+      "claim",
+      taskId,
+      "--role",
+      "builder",
+      "--session",
+      builderSess,
+    ],
     home,
   );
   dispatch(
     [
+      "lead",
       "task",
       "assign",
       taskId,
@@ -445,12 +460,22 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
     home,
   );
   dispatch(
-    ["task", "claim", taskId, "--role", "judge", "--session", judgeSess],
+    [
+      "lead",
+      "task",
+      "claim",
+      taskId,
+      "--role",
+      "judge",
+      "--session",
+      judgeSess,
+    ],
     home,
   );
-  dispatch(["contract", "start", taskId], home);
+  dispatch(["lead", "contract", "start", taskId], home);
   dispatch(
     [
+      "lead",
       "contract",
       "req",
       "add",
@@ -468,6 +493,7 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
   );
   dispatch(
     [
+      "lead",
       "contract",
       "check",
       "add",
@@ -489,6 +515,7 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
   );
   dispatch(
     [
+      "lead",
       "contract",
       "seal",
       taskId,

@@ -58,6 +58,16 @@ export function dispatch(args: string[], envHome?: string): string {
   return dispatchCore(args, envHome, false);
 }
 
+const LEGACY_REDIRECTS: Record<string, string> = {
+  start: "bk lead start",
+  task: "bk lead task",
+  contract: "bk lead contract",
+  project: "bk lead project",
+  research: "bk explore",
+  work: "bk build",
+  check: "bk build check",
+};
+
 function dispatchCore(
   args: string[],
   envHome: string | undefined,
@@ -65,6 +75,13 @@ function dispatchCore(
 ): string {
   const p = parseCliArgs(args);
   const [group, action] = p.words;
+  if (!skipRoleRewrite && group && group in LEGACY_REDIRECTS) {
+    throw new BitDeskError(
+      "USAGE",
+      `Command '${group}' was removed; use '${LEGACY_REDIRECTS[group]}'`,
+      2,
+    );
+  }
   if (!skipRoleRewrite && group && isRoleCategory(group)) {
     if (
       !action ||
@@ -95,6 +112,7 @@ function dispatchCore(
   }
   if (!group || group === "help") {
     if (action) {
+      if (isRoleCategory(action)) return roleHelp(action);
       const topic = formatHelp(action);
       if (topic) return topic;
       throw new BitDeskError(
@@ -765,6 +783,13 @@ async function dispatchAsyncCore(
 ): Promise<string> {
   const p = parseCliArgs(args);
   const [group, action] = p.words;
+  if (!skipRoleRewrite && group && group in LEGACY_REDIRECTS) {
+    throw new BitDeskError(
+      "USAGE",
+      `Command '${group}' was removed; use '${LEGACY_REDIRECTS[group]}'`,
+      2,
+    );
+  }
   if (group === "check" && action === "run" && !p.bools.has("help")) {
     verifyFlags(p, ["task", "check", "all", "session"], [2, 3]);
     const hasCheck = p.flags.has("check");

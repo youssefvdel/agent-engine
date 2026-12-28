@@ -374,7 +374,7 @@ test("events cannot be edited or deleted", () => {
 test("CLI output is compact plain text and does not leak JSON", () => {
   const f = createFixture();
   const project = dispatch(
-    ["project", "add", f.repo, "--name", "CLI project"],
+    ["lead", "project", "add", f.repo, "--name", "CLI project"],
     f.home,
   );
   expect(project).toStartWith("OK project=");
@@ -398,7 +398,13 @@ test("CLI output is compact plain text and does not leak JSON", () => {
   expect(project.split("\n")).toHaveLength(1);
   expect(
     dispatch(
-      ["task", "list", "--project", project.match(/project=([^ ]+)/)![1]!],
+      [
+        "lead",
+        "task",
+        "list",
+        "--project",
+        project.match(/project=([^ ]+)/)![1]!,
+      ],
       f.home,
     ),
   ).toBe("EMPTY tasks");
@@ -466,7 +472,7 @@ test("ignored operator flags and invalid output bounds are rejected", () => {
     "INVALID_INPUT",
   );
   errorCode(
-    () => dispatch(["task", "new", "--project", "P-fake"], f.home),
+    () => dispatch(["lead", "task", "new", "--project", "P-fake"], f.home),
     "USAGE",
   );
 });
@@ -1215,6 +1221,7 @@ test("bk start, session ensure, and top-level bk next automate setup and discove
     // One-command start initializes DB, registers repo, creates + seals patch contract.
     const started = dispatch(
       [
+        "lead",
         "start",
         "--path",
         repo,
@@ -1235,6 +1242,7 @@ test("bk start, session ensure, and top-level bk next automate setup and discove
     // Re-running start on same repo reuses existing project without ALREADY_EXISTS.
     const second = dispatch(
       [
+        "lead",
         "start",
         "--path",
         repo,
@@ -1278,6 +1286,7 @@ test("bk start, session ensure, and top-level bk next automate setup and discove
     // Assign & claim 1 task -> bk next auto-discovers it without task ID.
     dispatch(
       [
+        "lead",
         "task",
         "assign",
         taskId,
@@ -1291,7 +1300,16 @@ test("bk start, session ensure, and top-level bk next automate setup and discove
       home,
     );
     dispatch(
-      ["task", "claim", taskId, "--role", "builder", "--session", sessionId],
+      [
+        "lead",
+        "task",
+        "claim",
+        taskId,
+        "--role",
+        "builder",
+        "--session",
+        sessionId,
+      ],
       home,
     );
     const nextSingle = dispatch(["next", "--session", sessionId], home);
@@ -1438,7 +1456,7 @@ test("git/gh-style status, universal show, log, and per-command help work cleanl
   });
 
   // Progressive help: top-level, topic, and <group> --help / -h
-  expect(dispatch(["help"], f.home)).toContain("usage: bk <command>");
+  expect(dispatch(["help"], f.home)).toContain("usage: bk <lane|command>");
   expect(dispatch(["help", "task"], f.home)).toContain("bk task <subcommand>");
   expect(dispatch(["review", "--help"], f.home)).toContain(
     "bk review <command>",
@@ -1473,6 +1491,7 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
   const team = setupTeam(f);
   const startOut = dispatch(
     [
+      "lead",
       "start",
       "--path",
       f.repo,
@@ -1502,7 +1521,7 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
     () =>
       dispatch(
         [
-          "work",
+          "build",
           "submit",
           "--summary",
           "Stale",
@@ -1524,7 +1543,7 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
   execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "auto submit"]);
   const workOut = dispatch(
     [
-      "work",
+      "build",
       "submit",
       "--summary",
       "Auto task and version",
@@ -1540,7 +1559,7 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
 
   // check list auto-picks task from --session
   const chkList = dispatch(
-    ["check", "list", "--session", team.builderSession.id],
+    ["build", "check", "list", "--session", team.builderSession.id],
     f.home,
   );
   expect(chkList).toContain("CHECK ACC-1");
@@ -1557,7 +1576,7 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
   errorCode(
     () =>
       dispatch(
-        ["work", "submit", "--summary", "Nope", "--session", idleSession.id],
+        ["build", "submit", "--summary", "Nope", "--session", idleSession.id],
         f.home,
       ),
     "USAGE",

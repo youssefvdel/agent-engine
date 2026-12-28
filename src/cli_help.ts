@@ -1,37 +1,26 @@
-export const TOP_HELP = `bk (bitdesk) v0.0.1 — local Git-like task, review & check desk for AI agents
-usage: bk <command> [<args>] [--help]
+export const TOP_HELP = `bk (bitdesk) v0.0.1 — local task, review & check desk for AI agents
+usage: bk <lane|command> [<args>] [--help]
 
-Start & inspect:
-  lead       Orchestrator lane: inbox, start, task, contract, graph, deliver
+Role lanes (one canonical command per action):
+  lead       Orchestrator lane: inbox, next, claim, start, task, contract, project
   explore    Explorer lane: inbox, next, claim, add, submit
   plan       Planner lane: inbox, next, claim, step add|list, submit
-  build      Builder lane: inbox, next, claim, submit, check run|list
+  build      Builder lane: inbox, next, claim, submit, check run|list|recover
   review     Judge lane: inbox, next, claim, show, finding, approve, reject
 
 Shared commands:
-  start      Auto-init repo, create task + contract, optionally assign
   status     Show current session, active task, and unread inbox count
   next       Show the single next action for your active task
   show       Inspect any ID (T-*, P-*, PL-*, W-*, CR-*, M-*, or sha256)
   log        Show task event history
-  web        Launch the local human monitoring dashboard on demand
-
-Workflow & coordination:
-  task       Manage tasks, roles, leases, dependencies, and schedule graph
-  contract   Draft and seal requirements + argv acceptance checks
-  research   Stage and submit verified research findings
-  plan       Stage steps and submit plans
-  work       Submit clean Git snapshots for verification
-  check      Run detached-worktree checks, list, or recover stale runs
-  review     Add/resolve findings, approve or reject artifacts
   inbox      List unread messages and ack ('message send' to reply)
-  project    Register and list Git repositories
+  message    Send a direct message to another session
   agent      Register, list, enable, or disable agents
   session    Start (reuses matching --external-ref), check status, or close
   backup     Backup, restore, doctor, migrate, or init local state
   web        Launch the local human monitoring dashboard on demand
 
-Run 'bk help <command>' or 'bk <command> --help' for flags and examples.`;
+Run 'bk help <lane>' or 'bk <lane> --help' for flags and examples.`;
 
 const TOPICS: Record<string, string> = {
   start: `bk start [--path DIR] --title TEXT --goal TEXT [--lane patch|feature] [--to SESSION] [--role ROLE] -- ARGV...
