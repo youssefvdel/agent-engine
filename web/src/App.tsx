@@ -490,7 +490,7 @@ export function App() {
                       <p className="mt-1 text-sm text-[#848d97]">
                         Run{" "}
                         <code className="font-mono-data rounded bg-[#161b22] px-1.5 py-0.5 text-xs text-[#e6edf3]">
-                          bk start
+                          bk lead start
                         </code>{" "}
                         inside any Git repo to track it here.
                       </p>

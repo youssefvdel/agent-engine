@@ -48,6 +48,27 @@ interface TaskDetailProps {
 
 type DetailTab = "overview" | "checks" | "artifacts";
 
+function stageCliHint(stage: string): string {
+  switch (stage) {
+    case "draft":
+      return "bk lead finish";
+    case "researching":
+      return 'bk explore add --file notes.md && bk explore finish --summary "..."';
+    case "planning":
+      return 'bk plan add --file plan.md && bk plan finish --summary "..."';
+    case "plan_review":
+    case "work_review":
+      return 'bk review finish --approve --note "..."';
+    case "building":
+    case "verifying":
+      return 'bk build finish --summary "..."';
+    case "verified":
+      return 'bk lead finish --kind merge --ref main --note "..."';
+    default:
+      return "bk status";
+  }
+}
+
 function StatusPill({ stage, paused }: { stage: string; paused: number }) {
   if (stage === "canceled") {
     return (
@@ -596,7 +617,7 @@ export function TaskDetail({
                   <div className="px-4 py-6 text-center text-sm text-[#848d97]">
                     No checks have been run yet. Run{" "}
                     <code className="font-mono-data rounded bg-[#161b22] px-1.5 py-0.5 text-xs text-[#e6edf3]">
-                      bk check run {data.task.id} --all
+                      bk build check run {data.task.id} --all
                     </code>
                   </div>
                 ) : (
@@ -885,6 +906,13 @@ export function TaskDetail({
                 ))}
               </ul>
             )}
+          </div>
+
+          <div className="border-b border-[#21262d] pb-4">
+            <h3 className="mb-2 font-semibold text-[#848d97]">CLI command</h3>
+            <pre className="font-mono-data overflow-x-auto rounded-md border border-[#21262d] bg-[#010409] px-2.5 py-2 text-[11px] text-[#c9d1d9]">
+              {stageCliHint(data.task.stage)}
+            </pre>
           </div>
 
           {project && (
