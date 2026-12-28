@@ -1,4 +1,6 @@
+import type { Engine } from "./engine.ts";
 import { BitDeskError } from "./errors.ts";
+import { nonnegativeInteger } from "./validation.ts";
 
 export { TOP_HELP as HELP, formatHelp } from "./cli_help.ts";
 
@@ -168,6 +170,80 @@ export function chooseSubTask(
     );
   }
   return positional ?? named;
+}
+
+export function resolveTask(
+  engine: Engine,
+  words: string[],
+  flags: Map<string, string>,
+  index = 2,
+): string {
+  const positional = words[index];
+  const named = flags.get("task");
+  if (positional && named) {
+    throw new BitDeskError(
+      "USAGE",
+      "Provide task ID either as positional or --task, not both",
+      2,
+    );
+  }
+  const explicit = positional ?? named;
+  if (explicit) return explicit;
+  const caller = flags.get("session") ?? process.env.BITDESK_SESSION;
+  if (!caller) {
+    throw new BitDeskError(
+      "USAGE",
+      "Missing task ID (pass task ID or set --session / BITDESK_SESSION)",
+      2,
+    );
+  }
+  const active = engine.activeAssignmentsForSession(caller);
+  if (active.length === 1) return active[0]!.task_id;
+  if (active.length === 0) {
+    throw new BitDeskError(
+      "USAGE",
+      `No active task for session ${caller}; pass task ID explicitly`,
+      2,
+    );
+  }
+  throw new BitDeskError(
+    "USAGE",
+    `Multiple active tasks for session ${caller}; pass task ID explicitly`,
+    2,
+  );
+}
+
+export function resolveTaskVersion(
+  engine: Engine,
+  taskId: string,
+  flags: Map<string, string>,
+): number {
+  if (flags.has("if-version")) {
+    return nonnegativeInteger(getFlag(flags, "if-version"), "if-version");
+  }
+  return engine.task(taskId).version;
+}
+
+export function resolveContractDraftVersion(
+  engine: Engine,
+  taskId: string,
+  flags: Map<string, string>,
+): number {
+  if (flags.has("if-draft-version")) {
+    return nonnegativeInteger(
+      getFlag(flags, "if-draft-version"),
+      "if-draft-version",
+    );
+  }
+  const summary = engine.contractSummary(taskId);
+  if (summary.mode !== "draft") {
+    throw new BitDeskError(
+      "NOT_FOUND",
+      `No active contract draft for task ${taskId}`,
+      3,
+    );
+  }
+  return summary.draft.version;
 }
 
 export function verifyFlags(

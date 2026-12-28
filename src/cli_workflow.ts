@@ -4,6 +4,9 @@ import {
   chooseSubTask,
   chooseTask,
   getFlag,
+  resolveContractDraftVersion,
+  resolveTask,
+  resolveTaskVersion,
   usage,
   verifyFlags,
   type Parsed,
@@ -180,8 +183,8 @@ function handleContract(
     return `OK draft=${r.id} version=${r.version} status=${r.status}`;
   }
   if (action === "show") {
-    verifyFlags(p, ["task"], [2, 3]);
-    const s = engine.contractSummary(chooseTask(p.words, p.flags));
+    verifyFlags(p, ["task", "session"], [2, 3]);
+    const s = engine.contractSummary(resolveTask(engine, p.words, p.flags));
     if (s.mode === "none") return "EMPTY contract";
     if (s.mode === "draft") {
       const rk = s.reqs.map((r) => r.req_key).join(",") || "-";
@@ -198,17 +201,16 @@ function handleContract(
       ["task", "session", "if-draft-version", "if-version"],
       [2, 3],
     );
+    const taskId = resolveTask(engine, p.words, p.flags);
     const r = engine.sealContract({
-      task: chooseTask(p.words, p.flags),
+      task: taskId,
       session: actorSession(p.flags),
-      expectedDraftVersion: nonnegativeInteger(
-        getFlag(p.flags, "if-draft-version"),
-        "if-draft-version",
+      expectedDraftVersion: resolveContractDraftVersion(
+        engine,
+        taskId,
+        p.flags,
       ),
-      expectedVersion: nonnegativeInteger(
-        getFlag(p.flags, "if-version"),
-        "if-version",
-      ),
+      expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
     });
     return `OK contract=${r.contract.id} rev=${r.contract.revision} stage=${r.task.stage} version=${r.task.version}`;
   }
@@ -372,7 +374,7 @@ function handleResearch(
     );
     const reqKey = p.flags.get("req");
     const r = engine.researchAdd({
-      task: chooseTask(p.words, p.flags),
+      task: resolveTask(engine, p.words, p.flags),
       key: getFlag(p.flags, "key"),
       source: getFlag(p.flags, "source"),
       text,
@@ -396,13 +398,11 @@ function handleResearch(
       [2, 3],
     );
     const key = p.flags.get("key");
+    const taskId = resolveTask(engine, p.words, p.flags);
     const r = engine.researchSubmit({
-      task: chooseTask(p.words, p.flags),
+      task: taskId,
       summary: getFlag(p.flags, "summary"),
-      expectedVersion: nonnegativeInteger(
-        getFlag(p.flags, "if-version"),
-        "if-version",
-      ),
+      expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
       ...(p.flags.has("if-draft-version")
         ? {
             expectedDraftVersion: nonnegativeInteger(
@@ -431,13 +431,11 @@ function handlePlan(
       [2, 3],
     );
     const key = p.flags.get("key");
+    const taskId = resolveTask(engine, p.words, p.flags);
     const r = engine.planSubmit({
-      task: chooseTask(p.words, p.flags),
+      task: taskId,
       summary: getFlag(p.flags, "summary"),
-      expectedVersion: nonnegativeInteger(
-        getFlag(p.flags, "if-version"),
-        "if-version",
-      ),
+      expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
       ...(p.flags.has("if-draft-version")
         ? {
             expectedDraftVersion: nonnegativeInteger(
@@ -453,7 +451,6 @@ function handlePlan(
   }
   if (action === "step") {
     const sub = p.words[2];
-    const taskArg = chooseSubTask(p.words, p.flags);
     if (sub === "add") {
       verifyFlags(
         p,
@@ -469,7 +466,7 @@ function handlePlan(
         ],
         [3, 4],
       );
-      usage(taskArg !== undefined, "Missing task ID");
+      const taskArg = resolveTask(engine, p.words, p.flags, 3);
       const detail = resolveTextInput(
         p.flags.get("text"),
         p.flags.get("text-file"),
@@ -501,8 +498,8 @@ function handlePlan(
       return `OK draft=${r.id} version=${r.version}`;
     }
     if (sub === "list") {
-      verifyFlags(p, ["task"], [3, 4]);
-      usage(taskArg !== undefined, "Missing task ID");
+      verifyFlags(p, ["task", "session"], [3, 4]);
+      const taskArg = resolveTask(engine, p.words, p.flags, 3);
       const steps = engine.planStepList(taskArg);
       if (steps.length === 0) return "EMPTY steps";
       return steps
@@ -522,10 +519,10 @@ function handleCheck(
   engine: Engine,
 ): string | null {
   if (action === "list") {
-    verifyFlags(p, ["task", "work"], [2, 3]);
+    verifyFlags(p, ["task", "work", "session"], [2, 3]);
     const workId = p.flags.get("work");
     const rows = engine.checkList({
-      task: chooseTask(p.words, p.flags),
+      task: resolveTask(engine, p.words, p.flags),
       ...(workId === undefined ? {} : { workId }),
     });
     if (rows.length === 0) return "EMPTY checks";
@@ -604,13 +601,28 @@ function handleReview(
   if (action === "approve" || action === "reject") {
     verifyFlags(p, ["note", "if-version", "session", "key"], 3);
     const key = p.flags.get("key");
+    const artifactId = p.words[2]!;
+    const expectedVersion = p.flags.has("if-version")
+      ? nonnegativeInteger(getFlag(p.flags, "if-version"), "if-version")
+      : (() => {
+          const row = engine.store.db
+            .query<{ task_id: string }, [string]>(
+              "SELECT task_id FROM artifacts WHERE id=?",
+            )
+            .get(artifactId);
+          if (!row) {
+            throw new BitDeskError(
+              "NOT_FOUND",
+              `Artifact ${artifactId} not found`,
+              3,
+            );
+          }
+          return engine.task(row.task_id).version;
+        })();
     const input = {
-      artifactId: p.words[2]!,
+      artifactId,
       note: getFlag(p.flags, "note"),
-      expectedVersion: nonnegativeInteger(
-        getFlag(p.flags, "if-version"),
-        "if-version",
-      ),
+      expectedVersion,
       session: callerSession(p.flags),
       ...(key === undefined ? {} : { key }),
     };
@@ -640,13 +652,11 @@ export function dispatchWorkflowGroup(
     );
     const worktree = p.flags.get("worktree");
     const key = p.flags.get("key");
+    const taskId = resolveTask(engine, p.words, p.flags);
     const r = engine.workSubmit({
-      task: chooseTask(p.words, p.flags),
+      task: taskId,
       summary: getFlag(p.flags, "summary"),
-      expectedVersion: nonnegativeInteger(
-        getFlag(p.flags, "if-version"),
-        "if-version",
-      ),
+      expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
       session: callerSession(p.flags),
       ...(worktree === undefined ? {} : { worktree }),
       ...(key === undefined ? {} : { key }),

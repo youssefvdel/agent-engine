@@ -72,17 +72,17 @@ const TOPICS: Record<string, string> = {
   step list [TASK]
   submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]`,
 
-  work: `bk work submit [TASK] --summary S --if-version N --session ID [--worktree PATH] [--key KEY]
+  work: `bk work submit [TASK] --summary S [--if-version N] --session ID [--worktree PATH] [--key KEY]
   Captures a clean Git commit/tree snapshot and queues contract acceptance checks.`,
 
   check: `bk check <subcommand>
   run [TASK] (--check KEY | --all) [--session ID]
-  list [TASK] [--work ID] | recover [TASK]`,
+  list [TASK] [--work ID] [--session ID] | recover [TASK]`,
 
   review: `bk review <subcommand>
   finding add ID --severity blocker|major|minor (--text D | --text-file F) [--req R] --session ID
   finding resolve --finding F-... --artifact ID --resolution fixed|wontfix (--text D | --text-file F)
-  approve|reject ID --note N --if-version N --session ID [--key KEY]`,
+  approve|reject ID --note N [--if-version N] --session ID [--key KEY]`,
 
   inbox: `bk inbox [--session ID] [--limit N] [--cursor C]
   bk inbox ack MESSAGE --session ID  (use 'bk show M-...' to read a message)`,

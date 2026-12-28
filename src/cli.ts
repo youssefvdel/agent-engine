@@ -8,6 +8,8 @@ import {
   formatHelp,
   getFlag,
   parseCliArgs,
+  resolveTask,
+  resolveTaskVersion,
   sanitizeMultiline,
   usage,
   verifyFlags,
@@ -582,15 +584,13 @@ export function dispatch(args: string[], envHome?: string): string {
           [2, 3],
         );
         const key = p.flags.get("key");
+        const taskId = resolveTask(engine, p.words, p.flags);
         const r = engine.deliverTask({
-          task: chooseTask(p.words, p.flags),
+          task: taskId,
           kind: getFlag(p.flags, "kind"),
           ref: getFlag(p.flags, "ref"),
           note: getFlag(p.flags, "note"),
-          expectedVersion: nonnegativeInteger(
-            getFlag(p.flags, "if-version"),
-            "if-version",
-          ),
+          expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
           session: actorSession(p.flags),
           ...(key === undefined ? {} : { key }),
         });
@@ -599,7 +599,10 @@ export function dispatch(args: string[], envHome?: string): string {
       if (action === "claim" || action === "release") {
         verifyFlags(p, ["task", "role", "session"], [2, 3]);
         const input = {
-          task: chooseTask(p.words, p.flags),
+          task:
+            action === "release"
+              ? resolveTask(engine, p.words, p.flags)
+              : chooseTask(p.words, p.flags),
           session: callerSession(p.flags),
           role: getFlag(p.flags, "role"),
         };
@@ -614,7 +617,7 @@ export function dispatch(args: string[], envHome?: string): string {
       if (action === "heartbeat") {
         verifyFlags(p, ["task", "session", "role"], [2, 3]);
         const r = engine.heartbeat(
-          chooseTask(p.words, p.flags),
+          resolveTask(engine, p.words, p.flags),
           callerSession(p.flags),
           p.flags.get("role"),
         );
@@ -695,7 +698,7 @@ export async function dispatchAsync(
     const store = new Store(home === undefined ? {} : { home });
     const engine = new Engine(store);
     try {
-      const taskId = chooseTask(p.words, p.flags);
+      const taskId = resolveTask(engine, p.words, p.flags);
       const sessionId = actorSession(p.flags);
       if (hasAll) {
         const res = await engine.checkRun({

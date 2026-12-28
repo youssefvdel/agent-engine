@@ -1467,3 +1467,100 @@ test("git/gh-style status, universal show, log, and per-command help work cleanl
   expect(logOut).toContain("EVENT E-");
   expect(logOut).toContain("assignment.claimed");
 });
+
+test("CLI auto-resolves omitted task ID and --if-version from single active session task", () => {
+  const f = createFixture();
+  const team = setupTeam(f);
+  const startOut = dispatch(
+    [
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Auto task",
+      "--goal",
+      "Verify omitted task ID and version",
+      "--to",
+      team.builderSession.id,
+      "--role",
+      "builder",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const autoTaskId = /task=(T-[a-f0-9]+)/.exec(startOut)![1]!;
+  f.engine.claim({
+    task: autoTaskId,
+    session: team.builderSession.id,
+    role: "builder",
+  });
+
+  // explicit stale --if-version still fails with VERSION_CONFLICT
+  errorCode(
+    () =>
+      dispatch(
+        [
+          "work",
+          "submit",
+          "--summary",
+          "Stale",
+          "--if-version",
+          "0",
+          "--session",
+          team.builderSession.id,
+          "--worktree",
+          f.repo,
+        ],
+        f.home,
+      ),
+    "VERSION_CONFLICT",
+  );
+
+  // builder omits both task ID and --if-version on work submit
+  writeFileSync(join(f.repo, "auto.txt"), "ok\n");
+  execFileSync("git", ["-C", f.repo, "add", "auto.txt"]);
+  execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "auto submit"]);
+  const workOut = dispatch(
+    [
+      "work",
+      "submit",
+      "--summary",
+      "Auto task and version",
+      "--session",
+      team.builderSession.id,
+      "--worktree",
+      f.repo,
+    ],
+    f.home,
+  );
+  expect(workOut).toContain("stage=verifying");
+  const workId = /work=(W-[a-f0-9]+)/.exec(workOut)![1]!;
+
+  // check list auto-picks task from --session
+  const chkList = dispatch(
+    ["check", "list", "--session", team.builderSession.id],
+    f.home,
+  );
+  expect(chkList).toContain("CHECK ACC-1");
+
+  // missing task ID with unassigned session fails cleanly with USAGE
+  const idleAgent = f.engine.registerAgent({
+    name: "idle",
+    provider: "local",
+  });
+  const idleSession = f.engine.startSession({
+    agent: idleAgent.id,
+    adapter: "cli",
+  });
+  errorCode(
+    () =>
+      dispatch(
+        ["work", "submit", "--summary", "Nope", "--session", idleSession.id],
+        f.home,
+      ),
+    "USAGE",
+  );
+  expect(workId).toStartWith("W-");
+});
