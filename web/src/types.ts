@@ -12,6 +12,8 @@ export interface ProjectOverview {
     verified: number;
     delivered: number;
   };
+  unreadCount: number;
+  assignedSessions: number;
 }
 
 export interface AgentRow {
@@ -42,8 +44,25 @@ export interface EventRow {
   created_at: string;
 }
 
+export interface MessageDeliveryRow {
+  target_session_id: string;
+  status: "pending" | "acked";
+  acknowledged_at: string | null;
+}
+
+export interface MessageRow {
+  id: number;
+  sender_session_id: string;
+  task_id: string | null;
+  body: string;
+  kind: string;
+  created_at: string;
+  deliveries: MessageDeliveryRow[];
+}
+
 export interface OverviewResponse {
   projects: ProjectOverview[];
+  unreadTotal: number;
   agents: AgentRow[];
   sessions: SessionRow[];
   recentEvents: EventRow[];
@@ -111,6 +130,9 @@ export interface ProjectDetailResponse {
   tasks: TaskRow[];
   waves: ScheduleWave[];
   liveAssignments: AssignmentRow[];
+  messages: MessageRow[];
+  events: EventRow[];
+  unreadCount: number;
 }
 
 export interface ContractSummary {
@@ -147,10 +169,11 @@ export interface ArtifactRow {
   id: string;
   task_id: string;
   kind: string;
+  revision: number;
   summary: string;
-  body_json?: string;
-  git_commit?: string | null;
-  git_tree?: string | null;
+  body_json: string;
+  git_commit: string | null;
+  git_tree: string | null;
   created_by_session_id: string;
   created_at: string;
 }
@@ -158,12 +181,15 @@ export interface ArtifactRow {
 export interface CheckRunRow {
   id: string;
   task_id: string;
-  artifact_id: string;
+  work_artifact_id: string;
   check_key: string;
   status: string;
+  attempt: number;
   exit_code: number | null;
   duration_ms: number | null;
-  evidence_sha256: string | null;
+  stdout_sha256: string | null;
+  stderr_sha256: string | null;
+  summary: string | null;
   created_at: string;
   finished_at: string | null;
 }
@@ -173,22 +199,21 @@ export interface ReviewRow {
   task_id: string;
   artifact_id: string;
   reviewer_session_id: string;
-  decision: string;
+  verdict: "approve" | "reject";
   note: string;
   created_at: string;
 }
 
 export interface FindingRow {
   id: string;
-  task_id: string;
+  review_id: string;
   severity: string;
-  status: string;
   description: string;
-  requirement_key?: string | null;
-  resolution?: string | null;
-  resolution_note?: string | null;
+  requirement_key: string | null;
+  resolution: string | null;
+  resolution_note: string | null;
   created_at: string;
-  resolved_at?: string | null;
+  resolved_at: string | null;
 }
 
 export interface UnmetDependency {
@@ -207,6 +232,7 @@ export interface TaskDetailResponse {
   checkRuns: CheckRunRow[];
   reviews: ReviewRow[];
   findings: FindingRow[];
+  messages: MessageRow[];
   events: EventRow[];
   unmet: UnmetDependency[];
 }

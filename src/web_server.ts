@@ -72,6 +72,43 @@ export function defaultWebDir(): string {
   return candidates[0]!;
 }
 
+type MessageDeliveryView = {
+  target_session_id: string;
+  status: string;
+  acknowledged_at: string | null;
+};
+
+type MessageView = {
+  id: number;
+  sender_session_id: string;
+  task_id: string | null;
+  body: string;
+  kind: string;
+  created_at: string;
+  deliveries: MessageDeliveryView[];
+};
+
+function loadMessages(
+  store: Store,
+  rows: Array<{
+    id: number;
+    sender_session_id: string;
+    task_id: string | null;
+    body: string;
+    kind: string;
+    created_at: string;
+  }>,
+): MessageView[] {
+  if (rows.length === 0) return [];
+  const stmt = store.db.query<MessageDeliveryView, [number]>(
+    "SELECT target_session_id, status, acknowledged_at FROM message_deliveries WHERE message_id=? ORDER BY id ASC",
+  );
+  return rows.map((m) => ({
+    ...m,
+    deliveries: stmt.all(m.id),
+  }));
+}
+
 function getOverview(store: Store) {
   const projects = store.db
     .query<ProjectRow, []>(
@@ -104,6 +141,39 @@ function getOverview(store: Store) {
     countsByProject.set(t.project_id, c);
   }
 
+  const unreadByProjectRows = store.db
+    .query<{ project_id: string; cnt: number }, []>(
+      `SELECT t.project_id AS project_id, COUNT(*) AS cnt
+       FROM message_deliveries d
+       JOIN messages m ON m.id = d.message_id
+       JOIN tasks t ON t.id = m.task_id
+       WHERE d.status='pending'
+       GROUP BY t.project_id`,
+    )
+    .all();
+  const unreadByProject = new Map(
+    unreadByProjectRows.map((r) => [r.project_id, r.cnt]),
+  );
+
+  const liveByProjectRows = store.db
+    .query<{ project_id: string; cnt: number }, []>(
+      `SELECT t.project_id AS project_id, COUNT(DISTINCT a.session_id) AS cnt
+       FROM assignments a
+       JOIN tasks t ON t.id = a.task_id
+       WHERE a.status IN ('offered','active')
+       GROUP BY t.project_id`,
+    )
+    .all();
+  const liveByProject = new Map(
+    liveByProjectRows.map((r) => [r.project_id, r.cnt]),
+  );
+
+  const unreadTotalRow = store.db
+    .query<{ cnt: number }, []>(
+      "SELECT COUNT(*) AS cnt FROM message_deliveries WHERE status='pending'",
+    )
+    .get();
+
   const agents = store.db
     .query<AgentRow, []>("SELECT * FROM agents ORDER BY created_at DESC")
     .all();
@@ -113,7 +183,7 @@ function getOverview(store: Store) {
     )
     .all();
   const recentEvents = store.db
-    .query<EventRow, []>("SELECT * FROM events ORDER BY seq DESC LIMIT 25")
+    .query<EventRow, []>("SELECT * FROM events ORDER BY seq DESC LIMIT 30")
     .all();
 
   return {
@@ -126,7 +196,10 @@ function getOverview(store: Store) {
         verified: 0,
         delivered: 0,
       },
+      unreadCount: unreadByProject.get(p.id) ?? 0,
+      assignedSessions: liveByProject.get(p.id) ?? 0,
     })),
+    unreadTotal: unreadTotalRow?.cnt ?? 0,
     agents,
     sessions,
     recentEvents,
@@ -159,6 +232,41 @@ function getProjectDetail(store: Store, projectId: string) {
        WHERE t.project_id=? AND a.status IN ('offered','active')`,
     )
     .all(id);
+  const messageRows = store.db
+    .query<
+      {
+        id: number;
+        sender_session_id: string;
+        task_id: string | null;
+        body: string;
+        kind: string;
+        created_at: string;
+      },
+      [string]
+    >(
+      `SELECT m.id, m.sender_session_id, m.task_id, m.body, m.kind, m.created_at
+       FROM messages m
+       JOIN tasks t ON t.id = m.task_id
+       WHERE t.project_id=?
+       ORDER BY m.id DESC LIMIT 100`,
+    )
+    .all(id);
+  const messages = loadMessages(store, messageRows);
+  const events = store.db
+    .query<EventRow, [string]>(
+      `SELECT e.* FROM events e
+       JOIN tasks t ON t.id = e.task_id
+       WHERE t.project_id=?
+       ORDER BY e.seq DESC LIMIT 60`,
+    )
+    .all(id);
+
+  let unreadCount = 0;
+  for (const m of messages) {
+    for (const d of m.deliveries) {
+      if (d.status === "pending") unreadCount++;
+    }
+  }
 
   return {
     project,
@@ -166,6 +274,9 @@ function getProjectDetail(store: Store, projectId: string) {
     tasks,
     waves,
     liveAssignments,
+    messages,
+    events,
+    unreadCount,
   };
 }
 
@@ -184,13 +295,22 @@ function getTaskDetail(store: Store, taskId: string) {
     )
     .all(id);
   const artifacts = store.db
-    .query<ArtifactRow, [string]>(
-      "SELECT * FROM artifacts WHERE task_id=? ORDER BY created_at DESC",
+    .query<
+      ArtifactRow & { git_commit: string | null; git_tree: string | null },
+      [string]
+    >(
+      `SELECT a.*, s.commit_oid AS git_commit, s.tree_oid AS git_tree
+       FROM artifacts a
+       LEFT JOIN snapshots s ON s.id = a.snapshot_id
+       WHERE a.task_id=? ORDER BY a.created_at DESC`,
     )
     .all(id);
   const checkRuns = store.db
-    .query<CheckRunRow, [string]>(
-      "SELECT * FROM check_runs WHERE task_id=? ORDER BY created_at DESC, attempt DESC",
+    .query<CheckRunRow & { check_key: string }, [string]>(
+      `SELECT c.*, ac.check_key AS check_key
+       FROM check_runs c
+       JOIN acceptance_checks ac ON ac.id = c.check_id
+       WHERE c.task_id=? ORDER BY c.created_at DESC, c.attempt DESC`,
     )
     .all(id);
   const reviews = store.db
@@ -199,15 +319,46 @@ function getTaskDetail(store: Store, taskId: string) {
     )
     .all(id);
   const findings = store.db
-    .query<FindingRow, [string]>(
-      `SELECT f.* FROM findings f
+    .query<
+      FindingRow & {
+        requirement_key: string | null;
+        resolution: string | null;
+        resolution_note: string | null;
+        resolved_at: string | null;
+      },
+      [string]
+    >(
+      `SELECT f.*, req.req_key AS requirement_key,
+              fr.resolution AS resolution,
+              fr.explanation AS resolution_note,
+              fr.created_at AS resolved_at
+       FROM findings f
        JOIN reviews r ON r.id = f.review_id
+       LEFT JOIN requirements req ON req.id = f.requirement_id
+       LEFT JOIN finding_resolutions fr ON fr.finding_id = f.id
        WHERE r.task_id=? ORDER BY f.created_at DESC`,
     )
     .all(id);
+  const messageRows = store.db
+    .query<
+      {
+        id: number;
+        sender_session_id: string;
+        task_id: string | null;
+        body: string;
+        kind: string;
+        created_at: string;
+      },
+      [string]
+    >(
+      `SELECT id, sender_session_id, task_id, body, kind, created_at
+       FROM messages WHERE task_id=? ORDER BY id DESC LIMIT 50`,
+    )
+    .all(id);
+  const messages = loadMessages(store, messageRows);
   const events = store.db
     .query<EventRow, [string]>(
-      "SELECT * FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 50",
+      "SELECT * FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 60",
     )
     .all(id);
   const unmet = unmetDependencies(store, id);
@@ -220,6 +371,7 @@ function getTaskDetail(store: Store, taskId: string) {
     checkRuns,
     reviews,
     findings,
+    messages,
     events,
     unmet,
   };

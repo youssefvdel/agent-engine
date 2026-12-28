@@ -35,7 +35,7 @@ export function parseArgv(json: string): string {
 }
 
 export function isClosedStage(stage: string): boolean {
-  return stage === "delivered" || stage === "verified" || stage === "cancelled";
+  return stage === "delivered" || stage === "verified" || stage === "canceled";
 }
 
 export function labelStyle(stage: string): string {
@@ -44,16 +44,15 @@ export function labelStyle(stage: string): string {
     case "verified":
       return "border-[#8957e5]/50 bg-[#8957e5]/15 text-[#d2a8ff]";
     case "verifying":
-    case "reviewing":
+    case "work_review":
     case "plan_review":
       return "border-[#388bfd]/50 bg-[#388bfd]/15 text-[#79c0ff]";
     case "building":
       return "border-[#2ea043]/50 bg-[#2ea043]/15 text-[#56d364]";
     case "researching":
     case "planning":
-    case "contracting":
       return "border-[#d29922]/50 bg-[#d29922]/15 text-[#e3b341]";
-    case "cancelled":
+    case "canceled":
       return "border-[#f85149]/50 bg-[#f85149]/15 text-[#ff7b72]";
     default:
       return "border-[#30363d] bg-[#21262d] text-[#c9d1d9]";

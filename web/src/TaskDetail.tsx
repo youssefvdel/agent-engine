@@ -9,6 +9,7 @@ import {
   FileDiffIcon,
   GitBranchIcon,
   GitCommitIcon,
+  InboxIcon,
   PulseIcon,
   RepoIcon,
   TaskCancelledIcon,
@@ -47,11 +48,11 @@ interface TaskDetailProps {
 type DetailTab = "overview" | "checks" | "artifacts";
 
 function StatusPill({ stage, paused }: { stage: string; paused: number }) {
-  if (stage === "cancelled") {
+  if (stage === "canceled") {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-[#da3633] px-3 py-1 text-xs font-semibold text-white">
         <TaskCancelledIcon className="h-3.5 w-3.5" />
-        Cancelled
+        Canceled
       </span>
     );
   }
@@ -102,7 +103,10 @@ export function TaskDetail({
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<DetailTab>("overview");
   const [copied, setCopied] = useState(false);
-  const [openEvidence, setOpenEvidence] = useState<string | null>(null);
+  const [openLog, setOpenLog] = useState<{
+    sha: string;
+    label: string;
+  } | null>(null);
   const [evidenceMap, setEvidenceMap] = useState<
     Record<string, EvidenceResponse>
   >({});
@@ -112,7 +116,7 @@ export function TaskDetail({
     let cancelled = false;
     setError(null);
     setData(null);
-    setOpenEvidence(null);
+    setOpenLog(null);
     setTab("overview");
     fetch(`/api/tasks/${encodeURIComponent(taskId)}`)
       .then(async (res) => {
@@ -146,12 +150,12 @@ export function TaskDetail({
     return () => window.removeEventListener("keydown", onKey);
   }, [onBack]);
 
-  const toggleEvidence = (sha: string) => {
-    if (openEvidence === sha) {
-      setOpenEvidence(null);
+  const toggleEvidence = (sha: string, label: string) => {
+    if (openLog?.sha === sha && openLog.label === label) {
+      setOpenLog(null);
       return;
     }
-    setOpenEvidence(sha);
+    setOpenLog({ sha, label });
     if (evidenceMap[sha]) return;
     setEvidenceError(null);
     fetch(`/api/evidence/${encodeURIComponent(sha)}?lines=150`)
@@ -199,10 +203,6 @@ export function TaskDetail({
         <div className="mb-4 h-7 w-28 animate-pulse rounded-md bg-[#161b22]" />
         <div className="mb-3 h-8 w-2/3 animate-pulse rounded-md bg-[#161b22]" />
         <div className="h-5 w-1/3 animate-pulse rounded-md bg-[#161b22]" />
-        <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="h-64 animate-pulse rounded-md border border-[#21262d] bg-[#161b22]" />
-          <div className="h-64 animate-pulse rounded-md border border-[#21262d] bg-[#161b22]" />
-        </div>
       </div>
     );
   }
@@ -210,13 +210,13 @@ export function TaskDetail({
   const activeRoles = data.assignments.filter(
     (a) => a.status === "active" || a.status === "offered",
   );
-  const openFindings = data.findings.filter((f) => f.status === "open");
   const contractReqs = data.contract?.reqs ?? [];
   const contractChecks = data.contract?.checks ?? [];
   const contractVersion =
     data.contract?.contract.revision ??
     data.contract?.contract.draft_version ??
     1;
+  const unresolvedFindings = data.findings.filter((f) => !f.resolution);
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6">
@@ -227,11 +227,11 @@ export function TaskDetail({
           className="inline-flex items-center gap-1 text-xs font-medium text-[#848d97] hover:text-[#58a6ff]"
         >
           <ChevronLeftIcon className="h-3.5 w-3.5" />
-          Back to tasks
+          Back to {project?.name ?? "tasks"}
         </button>
       </div>
 
-      {/* Issue / PR Header */}
+      {/* Header */}
       <div className="border-b border-[#21262d] pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h1 className="min-w-0 break-words text-[26px] font-semibold leading-tight tracking-tight text-[#e6edf3]">
@@ -265,9 +265,7 @@ export function TaskDetail({
             </span>
           </span>
           <span className="text-[#30363d]">|</span>
-          <span className="tabular-nums text-xs">
-            rev v{data.task.version}
-          </span>
+          <span className="tabular-nums text-xs">rev v{data.task.version}</span>
           <span className="text-[#30363d]">|</span>
           <span className="text-xs" title={exactTime(data.task.updated_at)}>
             updated {relativeTime(data.task.updated_at)}
@@ -275,7 +273,7 @@ export function TaskDetail({
         </div>
       </div>
 
-      {/* PR-style Sub-tabs */}
+      {/* Sub-tabs */}
       <nav
         className="mt-4 flex gap-1 overflow-x-auto border-b border-[#30363d]"
         aria-label="Task sections"
@@ -326,12 +324,11 @@ export function TaskDetail({
         })}
       </nav>
 
-      {/* Main Column + GitHub Sidebar */}
+      {/* Main Column + Sidebar */}
       <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0 space-y-6">
           {tab === "overview" && (
             <>
-              {/* Task Goal Box (like PR/Issue OP comment) */}
               <div className="overflow-hidden rounded-md border border-[#30363d]">
                 <div className="flex items-center justify-between border-b border-[#30363d] bg-[#161b22] px-4 py-2 text-xs text-[#848d97]">
                   <div>
@@ -351,7 +348,6 @@ export function TaskDetail({
                 </div>
               </div>
 
-              {/* Contract Requirements */}
               <section className="overflow-hidden rounded-md border border-[#30363d]">
                 <div className="flex items-center justify-between border-b border-[#30363d] bg-[#161b22] px-4 py-2.5">
                   <h2 className="text-sm font-semibold text-[#e6edf3]">
@@ -367,10 +363,7 @@ export function TaskDetail({
                 </div>
                 {!data.contract || contractReqs.length === 0 ? (
                   <div className="px-4 py-6 text-center text-sm text-[#848d97]">
-                    No contract requirements defined yet. Run{" "}
-                    <code className="font-mono-data rounded bg-[#161b22] px-1.5 py-0.5 text-xs text-[#e6edf3]">
-                      bk contract start {data.task.id}
-                    </code>
+                    No contract requirements defined yet.
                   </div>
                 ) : (
                   <ul className="divide-y divide-[#21262d]">
@@ -404,7 +397,6 @@ export function TaskDetail({
                 )}
               </section>
 
-              {/* Findings */}
               {data.findings.length > 0 && (
                 <section className="overflow-hidden rounded-md border border-[#30363d]">
                   <div className="flex items-center justify-between border-b border-[#30363d] bg-[#161b22] px-4 py-2.5">
@@ -412,7 +404,7 @@ export function TaskDetail({
                       Review findings
                     </h2>
                     <span className="text-xs text-[#848d97]">
-                      {openFindings.length} open of {data.findings.length}
+                      {unresolvedFindings.length} open of {data.findings.length}
                     </span>
                   </div>
                   <ul className="divide-y divide-[#21262d]">
@@ -421,7 +413,7 @@ export function TaskDetail({
                         <div className="flex flex-wrap items-center gap-2">
                           <AlertIcon
                             className={`h-4 w-4 ${
-                              f.status === "resolved"
+                              f.resolution
                                 ? "text-[#3fb950]"
                                 : f.severity === "blocker"
                                   ? "text-[#f85149]"
@@ -442,8 +434,13 @@ export function TaskDetail({
                           >
                             {f.severity}
                           </span>
+                          {f.requirement_key && (
+                            <span className="font-mono-data text-[11px] text-[#58a6ff]">
+                              {f.requirement_key}
+                            </span>
+                          )}
                           <span className="text-xs text-[#848d97]">
-                            {f.status}
+                            {f.resolution ? "resolved" : "open"}
                           </span>
                         </div>
                         <p className="mt-1.5 text-sm text-[#e6edf3]">
@@ -464,7 +461,57 @@ export function TaskDetail({
                 </section>
               )}
 
-              {/* Vertical Timeline (GitHub style) */}
+              {data.messages.length > 0 && (
+                <section className="overflow-hidden rounded-md border border-[#30363d]">
+                  <div className="flex items-center justify-between border-b border-[#30363d] bg-[#161b22] px-4 py-2.5">
+                    <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-[#e6edf3]">
+                      <InboxIcon className="h-4 w-4 text-[#848d97]" />
+                      Messages ({data.messages.length})
+                    </h2>
+                  </div>
+                  <ul className="divide-y divide-[#21262d]">
+                    {data.messages.map((m) => (
+                      <li key={m.id} className="px-4 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#848d97]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <strong className="font-semibold text-[#e6edf3]">
+                              {sessionLabel(
+                                m.sender_session_id,
+                                sessions,
+                                agents,
+                              )}
+                            </strong>
+                            <span>to</span>
+                            <strong className="font-medium text-[#c9d1d9]">
+                              {m.deliveries
+                                .map((d) =>
+                                  sessionLabel(
+                                    d.target_session_id,
+                                    sessions,
+                                    agents,
+                                  ),
+                                )
+                                .join(", ")}
+                            </strong>
+                            <span className="rounded-full border border-[#30363d] bg-[#21262d] px-2 py-0.5 text-[11px]">
+                              {m.deliveries.some((d) => d.status === "pending")
+                                ? "unread"
+                                : "acked"}
+                            </span>
+                          </div>
+                          <span className="tabular-nums text-[#6e7681]">
+                            {relativeTime(m.created_at)}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 whitespace-pre-wrap text-sm text-[#e6edf3]">
+                          {m.body}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
               <section className="pt-2">
                 <h2 className="mb-3 text-sm font-semibold text-[#e6edf3]">
                   Timeline
@@ -502,7 +549,6 @@ export function TaskDetail({
 
           {tab === "checks" && (
             <div className="space-y-6">
-              {/* Configured checks */}
               <section className="overflow-hidden rounded-md border border-[#30363d]">
                 <div className="border-b border-[#30363d] bg-[#161b22] px-4 py-2.5 text-sm font-semibold text-[#e6edf3]">
                   Configured checks
@@ -538,7 +584,6 @@ export function TaskDetail({
                 )}
               </section>
 
-              {/* Check Runs with inline expandable logs */}
               <section className="overflow-hidden rounded-md border border-[#30363d]">
                 <div className="border-b border-[#30363d] bg-[#161b22] px-4 py-2.5 text-sm font-semibold text-[#e6edf3]">
                   Run history
@@ -553,13 +598,22 @@ export function TaskDetail({
                 ) : (
                   <ul className="divide-y divide-[#21262d]">
                     {data.checkRuns.map((cr) => {
-                      const sha = cr.evidence_sha256;
-                      const isExpanded = sha !== null && openEvidence === sha;
-                      const ev = sha ? evidenceMap[sha] : undefined;
+                      const outOpen =
+                        openLog?.sha === cr.stdout_sha256 &&
+                        openLog.label === "stdout";
+                      const errOpen =
+                        openLog?.sha === cr.stderr_sha256 &&
+                        openLog.label === "stderr";
+                      const activeSha = outOpen
+                        ? cr.stdout_sha256
+                        : errOpen
+                          ? cr.stderr_sha256
+                          : null;
+                      const ev = activeSha ? evidenceMap[activeSha] : undefined;
                       return (
                         <li key={cr.id}>
                           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[#161b22]/60">
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex flex-wrap items-center gap-2.5">
                               {cr.status === "passed" ? (
                                 <CheckCircleIcon className="h-4 w-4 text-[#3fb950]" />
                               ) : cr.status === "failed" ? (
@@ -571,7 +625,7 @@ export function TaskDetail({
                                 {cr.check_key}
                               </span>
                               <span className="text-xs text-[#848d97]">
-                                {cr.status}
+                                {cr.status} (attempt {cr.attempt})
                               </span>
                               <span className="font-mono-data text-xs text-[#6e7681]">
                                 exit {cr.exit_code ?? "—"}
@@ -582,17 +636,32 @@ export function TaskDetail({
                                 </span>
                               )}
                             </div>
-                            {sha && (
-                              <button
-                                type="button"
-                                onClick={() => toggleEvidence(sha)}
-                                className="gh-btn"
-                              >
-                                {isExpanded ? "Hide log" : "View log"}
-                              </button>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {cr.stdout_sha256 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleEvidence(cr.stdout_sha256!, "stdout")
+                                  }
+                                  className="gh-btn"
+                                >
+                                  {outOpen ? "Hide stdout" : "View stdout"}
+                                </button>
+                              )}
+                              {cr.stderr_sha256 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleEvidence(cr.stderr_sha256!, "stderr")
+                                  }
+                                  className="gh-btn"
+                                >
+                                  {errOpen ? "Hide stderr" : "View stderr"}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                          {isExpanded && sha && (
+                          {activeSha && (
                             <div className="border-t border-[#21262d] bg-[#010409] px-4 py-3">
                               {evidenceError ? (
                                 <div className="text-xs text-[#ff7b72]">
@@ -606,7 +675,7 @@ export function TaskDetail({
                                 <>
                                   <div className="mb-2 flex items-center justify-between text-[11px] text-[#6e7681]">
                                     <span className="font-mono-data">
-                                      sha256 {sha.slice(0, 16)}
+                                      {openLog?.label} · {activeSha.slice(0, 16)}
                                     </span>
                                     <span className="tabular-nums">
                                       {ev.byteSize} bytes
@@ -650,7 +719,15 @@ export function TaskDetail({
                               {shortId(art.id)}
                             </span>
                             <span className="rounded-full border border-[#30363d] bg-[#21262d] px-2 py-0.5 text-[11px] text-[#c9d1d9]">
-                              {art.kind}
+                              {art.kind} rev {art.revision}
+                            </span>
+                            <span className="text-xs text-[#848d97]">
+                              by{" "}
+                              {sessionLabel(
+                                art.created_by_session_id,
+                                sessions,
+                                agents,
+                              )}
                             </span>
                           </div>
                           <span className="tabular-nums text-xs text-[#6e7681]">
@@ -688,7 +765,7 @@ export function TaskDetail({
                       <li key={rev.id} className="px-4 py-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            {rev.decision === "approve" ? (
+                            {rev.verdict === "approve" ? (
                               <CheckCircleIcon className="h-4 w-4 text-[#3fb950]" />
                             ) : (
                               <XCircleIcon className="h-4 w-4 text-[#f85149]" />
@@ -701,7 +778,7 @@ export function TaskDetail({
                               )}
                             </strong>
                             <span className="text-xs text-[#848d97]">
-                              {rev.decision === "approve"
+                              {rev.verdict === "approve"
                                 ? "approved"
                                 : "rejected"}{" "}
                               <span className="font-mono-data">
@@ -725,7 +802,7 @@ export function TaskDetail({
           )}
         </div>
 
-        {/* Right Metadata Sidebar (GitHub Issue Sidebar) */}
+        {/* Right Metadata Sidebar */}
         <aside className="space-y-5 text-xs">
           <div className="border-b border-[#21262d] pb-4">
             <h3 className="mb-2 font-semibold text-[#848d97]">
@@ -744,7 +821,7 @@ export function TaskDetail({
                       {sessionLabel(a.session_id, sessions, agents)}
                     </span>
                     <span className="rounded-full border border-[#30363d] bg-[#161b22] px-2 py-0.5 text-[11px] text-[#848d97]">
-                      {a.role}
+                      {a.role} ({a.status})
                     </span>
                   </li>
                 ))}
