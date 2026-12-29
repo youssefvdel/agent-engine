@@ -37,7 +37,7 @@ import {
   type ResearchSubmitResult,
   type TaskNextContext,
 } from "./feature_workflow.ts";
-import { checkedRepository, writeProjectMarker } from "./git.ts";
+import { checkedRepository, git, writeProjectMarker } from "./git.ts";
 import { autoRebindProjectFromMarker } from "./role_queues.ts";
 import type {
   AcceptanceCheckRow,
@@ -1661,7 +1661,9 @@ export class Engine {
   }
 
   ensureProject(input: { path: string; name?: string }): ProjectRow {
-    const repo = checkedRepository(input.path);
+    const repo = checkedRepository(
+      git(input.path, "rev-parse", "--show-toplevel"),
+    );
     const machine = this.store.machineId();
     const prior =
       this.store.db
