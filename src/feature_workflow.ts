@@ -1,4 +1,4 @@
-import { OPERATOR_SESSION, digest, makeId, utc, type Store } from "./db.ts";
+import { OPERATOR_SESSION, digest, utc, type Store } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
 import { queueRoleHandoffNotice } from "./role_queues.ts";
 import type {
@@ -152,7 +152,7 @@ export function researchAdd(
           5,
         );
       }
-      const draftId = makeId("RD");
+      const draftId = store.nextId("RD", "research_drafts");
       store.db
         .query(
           "INSERT INTO research_drafts(id,task_id,owner_session_id,contract_id,status,version,created_at,updated_at) VALUES (?,?,?,?,'editing',0,?,?)",
@@ -374,7 +374,7 @@ export function researchSubmit(
       )
       .get(task.id);
     const revision = revRow?.next_rev ?? 1;
-    const researchId = makeId("RS");
+    const researchId = store.nextId("RS", "artifacts");
     const bodyObj = {
       summary,
       items: items.map((item) => ({
@@ -538,7 +538,7 @@ export function planStepAdd(
           5,
         );
       }
-      const draftId = makeId("PD");
+      const draftId = store.nextId("PD", "plan_drafts");
       store.db
         .query(
           "INSERT INTO plan_drafts(id,task_id,owner_session_id,contract_id,status,version,created_at,updated_at) VALUES (?,?,?,?,'editing',0,?,?)",
@@ -844,7 +844,7 @@ export function planSubmit(
       )
       .get(task.id);
     const revision = revRow?.next_rev ?? 1;
-    const planId = makeId("PL");
+    const planId = store.nextId("PL", "artifacts");
     const bodyObj = {
       summary,
       steps: parsedSteps.map((s) => ({

@@ -4,7 +4,6 @@ import { join } from "node:path";
 import {
   OPERATOR_SESSION,
   digest,
-  makeId,
   utc,
   worktreesDir,
   type Store,
@@ -551,7 +550,7 @@ export async function runSingleCheck(
     } else {
       const nextAttempt = (latest?.attempt ?? 0) + 1;
       const nextEpoch = maxEpoch + 1;
-      claimedRunId = makeId("CR");
+      claimedRunId = store.nextId("CR", "check_runs");
       store.db
         .query(
           "INSERT INTO check_runs(id,task_id,work_artifact_id,check_id,contract_id,snapshot_id,initiated_by_session_id,status,attempt,lease_epoch,lease_expires_at,command_sha256,environment_sha256,created_at,started_at) VALUES (?,?,?,?,?,?,?,'running',?,?,?,?,?,?,?)",
@@ -1032,6 +1031,13 @@ export async function runAllChecks(
             "UPDATE tasks SET stage='work_review',version=version+1,updated_at=? WHERE id=?",
           )
           .run(now, task.id);
+        queueRoleHandoffNotice(store, {
+          taskId: task.id,
+          fromSessionId: sessionId,
+          nextStage: "work_review",
+          body: "All mandatory checks passed; ready for work review.",
+          now,
+        });
         store.db
           .query(
             "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",

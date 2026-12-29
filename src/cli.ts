@@ -26,8 +26,11 @@ import { Engine } from "./engine.ts";
 import { BitDeskError, classify } from "./errors.ts";
 import { SCHEMA_VERSION } from "./migrations.ts";
 import {
+  categoryForStage,
   isRoleCategory,
+  projectIdForCwd,
   resolveAutoRecipient,
+  roleCategoryToInternal,
   roleInboxNotice,
 } from "./role_queues.ts";
 import { handleSimpleRoleAdd, handleSimpleRoleCommand } from "./role_simple.ts";
@@ -92,8 +95,6 @@ function dispatchCore(
       !action ||
       action === "help" ||
       action === "inbox" ||
-      action === "next" ||
-      action === "claim" ||
       action === "add" ||
       p.bools.has("help")
     ) {
@@ -290,7 +291,7 @@ function dispatchCore(
         const issues: string[] = [];
         if (!d.permsOk) issues.push(`perms=${d.permIssues.join(",")}`);
         if (d.staleRuns > 0) issues.push(`stale_runs=${d.staleRuns}`);
-        return `${line1}\nWARN ${issues.join(" ")}\nNEXT bk check recover`;
+        return `${line1}\nWARN ${issues.join(" ")}\nNEXT bk build check recover`;
       }
       return line1;
     }
@@ -554,8 +555,17 @@ function dispatchCore(
       if (action === "new") {
         verifyFlags(p, ["project", "title", "goal", "lane"], 2);
         const taskLane = p.flags.get("lane");
+        const projectId =
+          p.flags.get("project") ?? projectIdForCwd(engine.store);
+        if (!projectId) {
+          throw new BitDeskError(
+            "USAGE",
+            "Missing --project (or run inside a registered Git repo)",
+            2,
+          );
+        }
         const r = engine.createTask({
-          project: getFlag(p.flags, "project"),
+          project: projectId,
           title: getFlag(p.flags, "title"),
           goal: getFlag(p.flags, "goal"),
           ...(taskLane === undefined ? {} : { lane: taskLane }),
@@ -564,21 +574,28 @@ function dispatchCore(
       }
       if (action === "pause" || action === "resume") {
         verifyFlags(p, ["task", "if-version", "reason"], [2, 3]);
+        const taskId = chooseTask(p.words, p.flags);
         const r = engine.setTaskPaused({
-          task: chooseTask(p.words, p.flags),
+          task: taskId,
           paused: action === "pause",
-          expectedVersion: nonnegativeInteger(
-            getFlag(p.flags, "if-version"),
-            "if-version",
-          ),
+          expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
           reason: getFlag(p.flags, "reason"),
         });
         return `OK task=${r.id} paused=${r.paused} version=${r.version}`;
       }
       if (action === "list") {
         verifyFlags(p, ["project", "limit", "cursor"], 2);
+        const projectId =
+          p.flags.get("project") ?? projectIdForCwd(engine.store);
+        if (!projectId) {
+          throw new BitDeskError(
+            "USAGE",
+            "Missing --project (or run inside a registered Git repo)",
+            2,
+          );
+        }
         const page = engine.listTasksPage(
-          getFlag(p.flags, "project"),
+          projectId,
           p.flags.has("limit")
             ? nonnegativeInteger(getFlag(p.flags, "limit"), "limit", 20)
             : 5,
@@ -602,10 +619,7 @@ function dispatchCore(
             task: taskArg,
             dependsOn: getFlag(p.flags, "on"),
             ...(kindFlag === undefined ? {} : { kind: kindFlag }),
-            expectedVersion: nonnegativeInteger(
-              getFlag(p.flags, "if-version"),
-              "if-version",
-            ),
+            expectedVersion: resolveTaskVersion(engine, taskArg, p.flags),
           });
           return `OK dep=${res.edge.task_id}->${res.edge.depends_on_task_id} kind=${res.edge.dependency_kind} version=${res.taskVersion}`;
         }
@@ -614,10 +628,7 @@ function dispatchCore(
           const res = engine.removeDependency({
             task: taskArg,
             dependsOn: getFlag(p.flags, "on"),
-            expectedVersion: nonnegativeInteger(
-              getFlag(p.flags, "if-version"),
-              "if-version",
-            ),
+            expectedVersion: resolveTaskVersion(engine, taskArg, p.flags),
           });
           return `OK dep_removed=${taskArg}->${getFlag(p.flags, "on")} version=${res.taskVersion}`;
         }
@@ -643,38 +654,44 @@ function dispatchCore(
       }
       if (action === "assign") {
         verifyFlags(p, ["task", "to", "role", "if-version"], [2, 3]);
+        const taskId = chooseTask(p.words, p.flags);
+        let targetRole = p.flags.get("role");
+        if (targetRole === undefined) {
+          const cat = categoryForStage(engine.task(taskId).stage);
+          if (!cat) {
+            throw new BitDeskError(
+              "USAGE",
+              "Pass --role ROLE (cannot infer role for this task stage)",
+              2,
+            );
+          }
+          targetRole = roleCategoryToInternal(cat);
+        }
         const r = engine.assign({
-          task: chooseTask(p.words, p.flags),
+          task: taskId,
           session: getFlag(p.flags, "to"),
-          role: getFlag(p.flags, "role"),
-          expectedVersion: nonnegativeInteger(
-            getFlag(p.flags, "if-version"),
-            "if-version",
-          ),
+          role: targetRole,
+          expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
         });
         return `OK assignment=${r.id} role=${r.role} epoch=${r.lease_epoch} status=${r.status}`;
       }
       if (action === "revoke") {
         verifyFlags(p, ["task", "role", "if-version", "reason"], [2, 3]);
+        const taskId = chooseTask(p.words, p.flags);
         const r = engine.revoke({
-          task: chooseTask(p.words, p.flags),
+          task: taskId,
           role: getFlag(p.flags, "role"),
-          expectedVersion: nonnegativeInteger(
-            getFlag(p.flags, "if-version"),
-            "if-version",
-          ),
+          expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
           reason: getFlag(p.flags, "reason"),
         });
         return `OK assignment=${r.id} status=${r.status}`;
       }
       if (action === "cancel") {
         verifyFlags(p, ["task", "if-version", "reason"], [2, 3]);
+        const taskId = chooseTask(p.words, p.flags);
         const r = engine.cancelTask({
-          task: chooseTask(p.words, p.flags),
-          expectedVersion: nonnegativeInteger(
-            getFlag(p.flags, "if-version"),
-            "if-version",
-          ),
+          task: taskId,
+          expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
           reason: getFlag(p.flags, "reason"),
         });
         return `OK task=${r.id} state=${r.stage} version=${r.version}`;

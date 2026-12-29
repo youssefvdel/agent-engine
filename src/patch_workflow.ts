@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { allowlistedEnv, hashAllowlistedEnv } from "./checks.ts";
 import { assertDependenciesSatisfied } from "./dependencies.ts";
-import { OPERATOR_SESSION, digest, makeId, utc, type Store } from "./db.ts";
+import { OPERATOR_SESSION, digest, utc, type Store } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
 import { queueRoleHandoffNotice } from "./role_queues.ts";
 import {
@@ -44,6 +44,7 @@ import {
   keyName,
   nonempty,
   nonnegativeInteger,
+  preview,
   severity,
 } from "./validation.ts";
 
@@ -306,7 +307,7 @@ export function workSubmit(
     }
 
     const stamp = utc();
-    const snapshotId = makeId("G");
+    const snapshotId = store.nextId("G", "snapshots");
     store.db
       .query(
         "INSERT INTO snapshots(id,task_id,repository_binding_id,commit_oid,tree_oid,object_format,source_ref,git_status_sha256,captured_at) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -335,7 +336,7 @@ export function workSubmit(
       )
       .get(task.id);
     const revision = revRow?.next_rev ?? 1;
-    const workId = makeId("W");
+    const workId = store.nextId("W", "artifacts");
     const bodyObj = {
       summary,
       commitOid: captured.commitOid,
@@ -384,7 +385,7 @@ export function workSubmit(
           "INSERT INTO check_runs(id,task_id,work_artifact_id,check_id,contract_id,snapshot_id,initiated_by_session_id,status,attempt,lease_epoch,command_sha256,environment_sha256,created_at) VALUES (?,?,?,?,?,?,?,'queued',1,1,?,?,?)",
         )
         .run(
-          makeId("CR"),
+          store.nextId("CR", "check_runs"),
           task.id,
           workId,
           c.id,
@@ -685,7 +686,7 @@ export function reviewFindingAdd(
     }
 
     const stamp = utc();
-    const findingId = makeId("RF");
+    const findingId = store.nextId("RF", "review_draft_findings");
     store.db
       .query(
         "INSERT INTO review_draft_findings(id,task_id,artifact_id,reviewer_session_id,severity,requirement_id,description,status,created_at) VALUES (?,?,?,?,?,?,?,'open',?)",
@@ -980,7 +981,7 @@ export function reviewApprove(
     }
 
     const stamp = utc();
-    const reviewId = makeId("V");
+    const reviewId = store.nextId("V", "reviews");
     store.db
       .query(
         "INSERT INTO reviews(id,task_id,artifact_id,reviewer_session_id,reviewer_agent_id,verdict,note,artifact_sha256,snapshot_id,created_at) VALUES (?,?,?,?,?,'approve',?,?,?,?)",
@@ -1004,7 +1005,7 @@ export function reviewApprove(
           "INSERT INTO findings(id,review_id,severity,requirement_id,description,created_at) VALUES (?,?,?,?,?,?)",
         )
         .run(
-          makeId("F"),
+          store.nextId("F", "findings"),
           reviewId,
           sf.severity,
           sf.requirement_id,
@@ -1189,7 +1190,7 @@ export function reviewReject(
     );
 
     const stamp = utc();
-    const reviewId = makeId("V");
+    const reviewId = store.nextId("V", "reviews");
     store.db
       .query(
         "INSERT INTO reviews(id,task_id,artifact_id,reviewer_session_id,reviewer_agent_id,verdict,note,artifact_sha256,snapshot_id,created_at) VALUES (?,?,?,?,?,'reject',?,?,?,?)",
@@ -1213,6 +1214,7 @@ export function reviewReject(
       .all(artifact.id, session.id);
 
     let committedCount = 0;
+    const findingPreviews: string[] = [];
     if (stagedOpen.length > 0) {
       for (const sf of stagedOpen) {
         store.db
@@ -1220,7 +1222,7 @@ export function reviewReject(
             "INSERT INTO findings(id,review_id,severity,requirement_id,description,created_at) VALUES (?,?,?,?,?,?)",
           )
           .run(
-            makeId("F"),
+            store.nextId("F", "findings"),
             reviewId,
             sf.severity,
             sf.requirement_id,
@@ -1232,6 +1234,11 @@ export function reviewReject(
             "UPDATE review_draft_findings SET status='committed' WHERE id=?",
           )
           .run(sf.id);
+        if (findingPreviews.length < 2) {
+          findingPreviews.push(
+            `[${sf.severity}] ${preview(sf.description, 60)}`,
+          );
+        }
         committedCount++;
       }
     } else {
@@ -1239,7 +1246,8 @@ export function reviewReject(
         .query(
           "INSERT INTO findings(id,review_id,severity,requirement_id,description,created_at) VALUES (?,?,'major',NULL,?,?)",
         )
-        .run(makeId("F"), reviewId, note, stamp);
+        .run(store.nextId("F", "findings"), reviewId, note, stamp);
+      findingPreviews.push(`[major] ${preview(note, 80)}`);
       committedCount = 1;
     }
 
@@ -1249,11 +1257,22 @@ export function reviewReject(
         "UPDATE tasks SET stage=?,version=version+1,updated_at=? WHERE id=?",
       )
       .run(nextStage, stamp, task.id);
+    const extraFindings =
+      committedCount > findingPreviews.length
+        ? ` (+${committedCount - findingPreviews.length} more)`
+        : "";
+    const detailSummary =
+      findingPreviews.length > 0
+        ? `: ${findingPreviews.join("; ")}${extraFindings}`
+        : "; revisions requested.";
     queueRoleHandoffNotice(store, {
       taskId: task.id,
       fromSessionId: session.id,
       nextStage,
-      body: `${artifact.kind === "plan" ? "Plan" : "Work"} rejected (${artifact.id}); revisions requested.`,
+      body: preview(
+        `${artifact.kind === "plan" ? "Plan" : "Work"} rejected (${artifact.id})${detailSummary}`,
+        220,
+      ),
       now: stamp,
     });
 
@@ -1388,7 +1407,7 @@ export function deliverTask(
     }
 
     const stamp = utc();
-    const deliveryId = makeId("DL");
+    const deliveryId = store.nextId("DL", "delivery_records");
     store.db
       .query(
         "INSERT INTO delivery_records(id,task_id,work_artifact_id,delivered_by_session_id,kind,target_ref,commit_oid,note,created_at) VALUES (?,?,?,?,?,?,?,?,?)",

@@ -1,106 +1,75 @@
-export const TOP_HELP = `bk (bitdesk) v0.0.1 — local task, review & check desk for AI agents
-usage: bk <lane|command> [<args>] [--help]
+export const TOP_HELP = `bk (bitdesk) v0.0.1 — minimal task desk for AI agents
+usage: bk <role|command> [<args>] [--help]
 
-Role lanes (unified inbox / add / finish across every role):
-  lead       inbox, finish (seal/deliver), start, task, contract, project
-  explore    inbox, add (1 or --file batch), finish (-> plan)
-  plan       inbox, add (1 or --file batch), finish (-> review)
-  build      inbox, finish (commit + checks -> review)
-  review     inbox, add (findings), finish (--approve|--reject), show
+Roles (every role uses: inbox · add · finish):
+  lead     start | inbox | finish (seal or deliver) | task | contract | project
+  explore  inbox | add (--text, --- for batch) | finish (-> plan)
+  plan     inbox | add (--text, --- for batch) | finish (-> review)
+  build    inbox | finish (submit + run checks) | check
+  review   inbox | add (finding) | resolve | finish (--approve|--reject) | show
 
-Shared commands:
-  status     Show current session, active task, and unread inbox count
-  next       Show the single next action for your active task
-  show       Inspect any ID (T-*, P-*, PL-*, W-*, CR-*, M-*, or sha256)
-  log        Show task event history
-  inbox      List unread messages and ack ('message send' to reply)
-  message    Send a direct message to another session
-  agent      Register, list, enable, or disable agents
-  session    Start (reuses matching --external-ref), check status, or close
-  backup     Backup, restore, doctor, migrate, or init local state
-  web        Launch the local human monitoring dashboard on demand
+Core:
+  next [TASK]    Show your single next action
+  status         Show session, active task & unread count
+  show <ID>      Inspect any ID (T-*, P-*, PL-*, W-*, CR-*, M-*, sha256)
+  log [TASK]     Show task event history
+  inbox [ack]    Read or acknowledge messages
+  message send   Message next role (--to optional)
+  agent          register | list
+  session        start | status | close
+  web            Local read-only dashboard
+  ops            init | migrate | doctor | backup | restore | version
 
-Run 'bk help <lane>' or 'bk <lane> --help' for flags and examples.`;
+Run 'bk help <role>' or 'bk <role> --help' for flags.`;
 
 const TOPICS: Record<string, string> = {
-  start: `bk start [--path DIR] --title TEXT --goal TEXT [--lane patch|feature] [--to SESSION] [--role ROLE] -- ARGV...
-  Auto-initializes DB, registers/reuses Git repo, creates task, and seals REQ-1 + ACC-1.
-  Example: bk start --title "Fix auth" --goal "Handle expiry" --to S-1 -- bun test`,
+  start: `bk lead start [--path DIR] --title TEXT --goal TEXT [--lane patch|feature] [--to SESSION] -- CHECK_ARGV...
+  Creates DB (if needed), registers repo, creates task, seals REQ-1 + ACC-1.`,
 
   status: `bk status [--session ID]
-  Show active session state, assigned task, and unread inbox count (<=4 lines).
-  Example: bk status --session S-1`,
+  Show session, active task, and unread inbox count.`,
 
   next: `bk next [TASK] --session ID [--role ROLE]
-  Show the next permitted action for your role (auto-picks if 1 active task).
-  Example: bk next --session S-1`,
+  Show the exact next command for your role.`,
 
   show: `bk show <ID> [--session ID] [--step KEY] [--lines N]
-  Inspect any BitDesk ID by prefix: T-* (task), P-* (project), PL-* (plan, or review with --session),
-  W-* (work review summary), CR-* (check run), M-* (inbox message), or 64-hex sha256 (evidence).`,
+  Inspect T-* (task), P-* (project), PL-* (plan), W-* (work), CR-* (check), M-* (msg), or sha256.`,
 
   log: `bk log [TASK] [--session ID] [--limit N] [--cursor C]
-  Show recent immutable events for a task (auto-picks if 1 active task for --session).
-  Example: bk log T-123 --limit 10`,
+  Show recent events for a task.`,
 
-  task: `bk task <subcommand>
+  task: `bk lead task <new|list|assign|revoke|pause|resume|cancel>
   new --project ID --title TEXT --goal TEXT [--lane patch|feature]
   list --project ID [--limit N] [--cursor C]
-  assign ID --to SESSION --role ROLE --if-version N
-  claim ID --role ROLE --session ID | release ID --role ROLE --session ID
-  revoke ID --role ROLE --if-version N --reason TEXT
-  pause|resume|cancel ID --if-version N --reason TEXT
-  depend (add|remove) ID --on DEP_ID [--kind verified|delivered] --if-version N
-  graph --project ID | heartbeat ID --session ID
-  deliver [ID] --kind handoff|merge|deploy --ref REF --note TEXT --if-version N [--key KEY]`,
+  assign ID --to SESSION [--role ROLE] [--if-version N]
+  revoke ID --role ROLE [--if-version N] --reason TEXT
+  pause|resume|cancel ID [--if-version N] --reason TEXT`,
 
-  contract: `bk contract <subcommand>
-  start ID [--revise --if-version N] [--session ID] [--waive-research REASON]
-  req (add|remove) ID --key K [--title T --text D|--text-file F] [--optional] [--if-draft-version N]
+  contract: `bk lead contract <start|show|req|check>
+  start ID [--revise --if-version N] [--waive-research REASON]
+  req (add|remove) ID --key K [--title T --text D|--text-file F] [--optional]
   check (add|remove) ID --key K [--title T --reqs K1,K2 --cwd REL --timeout SEC] -- ARGV...
-  seal ID --if-draft-version N --if-version M [--session ID] | show ID`,
-
-  research: `bk research <subcommand>
-  add [TASK] --key K --source S (--text D | --text-file F) [--req R] [--if-draft-version N] [--session ID]
-  submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]`,
-
-  plan: `bk plan <subcommand>
-  step add [TASK] --key K --title T (--text D | --text-file F) [--reqs K1,K2] [--if-draft-version N] [--session ID]
-  step list [TASK]
-  submit [TASK] --summary S --if-version N [--if-draft-version M] [--session ID] [--key KEY]`,
-
-  work: `bk work submit [TASK] --summary S [--if-version N] --session ID [--worktree PATH] [--key KEY]
-  Captures a clean Git commit/tree snapshot and queues contract acceptance checks.`,
-
-  check: `bk check <subcommand>
-  run [TASK] (--check KEY | --all) [--session ID]
-  list [TASK] [--work ID] [--session ID] | recover [TASK]`,
-
-  review: `bk review <subcommand>
-  finding add ID --severity blocker|major|minor (--text D | --text-file F) [--req R] --session ID
-  finding resolve --finding F-... --artifact ID --resolution fixed|wontfix (--text D | --text-file F)
-  approve|reject ID --note N [--if-version N] --session ID [--key KEY]`,
+  show ID  (use 'bk lead finish' to seal)`,
 
   inbox: `bk inbox [--session ID] [--limit N] [--cursor C]
-  bk inbox ack MESSAGE --session ID  (use 'bk show M-...' to read a message)`,
+  bk inbox ack MESSAGE --session ID`,
 
   message: `bk message send [--to SESSION] (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]
   Omitting --to auto-routes to the next role holder on your active task.`,
 
-  project: `bk project add PATH --name NAME | list [--limit N] [--cursor C]`,
+  project: `bk lead project add PATH --name NAME | list [--limit N] [--cursor C]`,
 
-  agent: `bk agent register --name NAME --provider PROVIDER [--model MODEL] | list | enable ID | disable ID`,
+  agent: `bk agent register --name NAME --provider PROVIDER [--model MODEL] | list`,
 
   session: `bk session start --agent ID [--adapter cli] [--external-ref REF] | status --session ID | close --session ID`,
 
   backup: `bk backup [--out DIR] | bk restore DIR [--force] | bk doctor | bk migrate | bk init [--home PATH]`,
 
   web: `bk web [--host HOST] [--port N] [--home PATH]
-  Launch the local read-only web dashboard (default 127.0.0.1:4310) showing all tracked repos.
-  Stop the server at any time by pressing Ctrl+C or closing the terminal session.`,
+  Launch the local read-only dashboard (default 127.0.0.1:4310).`,
 
-  workflow: `Patch lane: start -> (build) -> work submit -> check run --all -> review approve -> task deliver
-Feature lane: start --lane feature -> research -> plan -> review approve -> work submit -> check run -> review approve -> task deliver`,
+  workflow: `Patch:   bk lead start -> bk build finish -> bk review finish --approve -> bk lead finish
+Feature: bk lead start --lane feature -> bk explore add/finish -> bk plan add/finish -> bk review finish --approve -> bk build finish -> bk review finish --approve -> bk lead finish`,
 };
 
 export function formatHelp(topic?: string): string | null {

@@ -87,7 +87,7 @@ test("role-scoped namespaces hand off tasks automatically with tail inbox notice
     ],
     f.home,
   );
-  const taskId = /task=(T-[a-f0-9]+)/.exec(startOut)![1]!;
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
 
   // Explorer sees task in `bk explore inbox`
   const expInbox = await dispatchAsync(["explore", "inbox"], f.home);
@@ -119,11 +119,7 @@ test("role-scoped namespaces hand off tasks automatically with tail inbox notice
     expectedVersion: f.engine.task(taskId).version,
   });
 
-  // Explorer claims and submits -> task moves to planning AND notifies planner inbox!
-  await dispatchAsync(
-    ["explore", "claim", taskId, "--session", sExp.id],
-    f.home,
-  );
+  // Explorer adds research (auto-claims) and finishes -> task moves to planning AND notifies planner inbox!
   await dispatchAsync(
     [
       "explore",
@@ -140,7 +136,7 @@ test("role-scoped namespaces hand off tasks automatically with tail inbox notice
     f.home,
   );
   await dispatchAsync(
-    ["explore", "submit", "--summary", "Research done", "--session", sExp.id],
+    ["explore", "finish", "--summary", "Research done", "--session", sExp.id],
     f.home,
   );
 
@@ -152,12 +148,10 @@ test("role-scoped namespaces hand off tasks automatically with tail inbox notice
   expect(planInbox).toContain(`QUEUE ${taskId} stage=planning`);
   expect(planInbox).toContain("Research submitted");
 
-  // Planner claims, stages step, submits -> tail notice warns judge queue, moves to plan_review!
-  await dispatchAsync(["plan", "claim", taskId, "--session", sPlan.id], f.home);
+  // Planner adds step (auto-claims) and finishes -> tail notice warns judge queue, moves to plan_review!
   const stepOut = await dispatchAsync(
     [
       "plan",
-      "step",
       "add",
       "--key",
       "S1",
@@ -174,7 +168,7 @@ test("role-scoped namespaces hand off tasks automatically with tail inbox notice
   );
   expect(stepOut).toContain("INBOX role=plan");
   await dispatchAsync(
-    ["plan", "submit", "--summary", "Plan ready", "--session", sPlan.id],
+    ["plan", "finish", "--summary", "Plan ready", "--session", sPlan.id],
     f.home,
   );
 
@@ -203,7 +197,7 @@ test("role-scoped namespaces hand off tasks automatically with tail inbox notice
   );
 });
 
-test("legacy flat commands and lead duplicates are rejected", async () => {
+test("legacy flat commands and removed redundant verbs are rejected with redirects", async () => {
   const f = makeFixture();
   for (const [legacy, expectedHint] of [
     ["start", "bk lead start"],
@@ -217,6 +211,21 @@ test("legacy flat commands and lead duplicates are rejected", async () => {
     expect(() => dispatch([legacy], f.home)).toThrow(expectedHint);
     await expect(dispatchAsync([legacy], f.home)).rejects.toThrow(expectedHint);
   }
+  expect(() => dispatch(["lead", "contract", "seal"], f.home)).toThrow(
+    "bk lead finish",
+  );
+  expect(() => dispatch(["lead", "task", "deliver"], f.home)).toThrow(
+    "bk lead finish",
+  );
+  expect(() => dispatch(["build", "submit"], f.home)).toThrow(
+    "bk build finish",
+  );
+  expect(() => dispatch(["review", "approve"], f.home)).toThrow(
+    "bk review finish --approve",
+  );
+  expect(() => dispatch(["plan", "step", "add"], f.home)).toThrow(
+    "bk plan add",
+  );
   expect(() => dispatch(["lead", "graph"], f.home)).toThrow("Unknown command");
   expect(() => dispatch(["lead", "assign"], f.home)).toThrow("Unknown command");
   expect(() => dispatch(["lead", "deliver"], f.home)).toThrow(

@@ -135,6 +135,29 @@ function assertSchema(db: Database): void {
   assertMigrationChecksums(db, SCHEMA_VERSION);
 }
 
+const ID_TABLES = new Set([
+  "projects",
+  "repository_bindings",
+  "agents",
+  "sessions",
+  "tasks",
+  "assignments",
+  "contracts",
+  "contract_drafts",
+  "requirements",
+  "acceptance_checks",
+  "research_drafts",
+  "plan_drafts",
+  "artifacts",
+  "snapshots",
+  "check_runs",
+  "reviews",
+  "review_draft_findings",
+  "findings",
+  "delivery_records",
+] as const);
+type IdTable = typeof ID_TABLES extends Set<infer T> ? T : never;
+
 export class Store {
   readonly db: Database;
   readonly directory: string;
@@ -173,6 +196,26 @@ export class Store {
     } else {
       assertSchema(this.db);
     }
+  }
+
+  /**
+   * Generates the next short sequential ID (`T-1`, `P-1`, `W-1`, ...) for
+   * `table`. Ignores any legacy hex IDs. Call inside `store.write()`.
+   */
+  nextId(prefix: string, table: IdTable): string {
+    if (!ID_TABLES.has(table)) {
+      throw new BitDeskError("INTERNAL", `Invalid ID table: ${table}`, 9);
+    }
+    const startIdx = prefix.length + 2; // 1-indexed SQLite SUBSTR past `${prefix}-`
+    const pattern = `${prefix}-[0-9]*`;
+    const row = this.db
+      .query<{ next_n: number }, [number, string, number]>(
+        `SELECT COALESCE(MAX(CAST(SUBSTR(id, ?) AS INTEGER)), 0) + 1 AS next_n
+         FROM ${table}
+         WHERE id GLOB ? AND SUBSTR(id, ?) NOT GLOB '*[^0-9]*'`,
+      )
+      .get(startIdx, pattern, startIdx);
+    return `${prefix}-${row?.next_n ?? 1}`;
   }
 
   machineId(): string {

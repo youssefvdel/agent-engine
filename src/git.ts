@@ -349,3 +349,64 @@ export function removeDetachedWorktree(
     // Ignore if repo is no longer accessible.
   }
 }
+
+/**
+ * Stores the BitDesk project ID in `.git/config` so it moves automatically
+ * when the repo folder is renamed/moved, never shows in `git status`, and
+ * works across linked worktrees.
+ */
+export function writeProjectMarker(
+  repoPath: string,
+  projectId: string,
+  machineId: string,
+): void {
+  try {
+    execFileSync(
+      "git",
+      ["-C", repoPath, "config", "--local", "bitdesk.project", projectId],
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    execFileSync(
+      "git",
+      ["-C", repoPath, "config", "--local", "bitdesk.machine", machineId],
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+  } catch {
+    // Best-effort marker (e.g. read-only repo); binding still exists in SQLite.
+  }
+}
+
+export function readProjectMarker(
+  repoPath: string,
+): { projectId: string; machineId: string | null } | null {
+  try {
+    const projectId = execFileSync(
+      "git",
+      ["-C", repoPath, "config", "--local", "--get", "bitdesk.project"],
+      { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] },
+    ).trim();
+    if (!projectId) return null;
+    let machineId: string | null = null;
+    try {
+      const m = execFileSync(
+        "git",
+        ["-C", repoPath, "config", "--local", "--get", "bitdesk.machine"],
+        { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] },
+      ).trim();
+      if (m) machineId = m;
+    } catch {
+      machineId = null;
+    }
+    return { projectId, machineId };
+  } catch {
+    return null;
+  }
+}

@@ -35,9 +35,9 @@ export function formatTaskNext(
   }
   if (caller.task.paused === 1) {
     if (caller.role === "operator") {
-      return `${head}\nWAIT task is paused\nNEXT bk task resume ${caller.task.id} --if-version ${caller.task.version} --reason "..."`;
+      return `${head}\nWAIT task is paused\nNEXT bk lead task resume ${caller.task.id} --reason "..."`;
     }
-    return `${head}\nWAIT task is paused by operator\nDO wait for 'task resume'`;
+    return `${head}\nWAIT task is paused by operator\nDO wait for 'bk lead task resume'`;
   }
   if (caller.task.stage !== "draft" && ctx.activeContractDraft !== null) {
     const d = ctx.activeContractDraft;
@@ -46,7 +46,7 @@ export function formatTaskNext(
       caller.role === "planner" ||
       caller.role === "operator"
     ) {
-      return `${head}\nDRAFT contract=${d.id} version=${d.version} status=editing\nDO finish contract revision and seal\nNEXT bk contract seal ${caller.task.id} --if-draft-version ${d.version} --if-version ${caller.task.version} --session ${caller.sessionId}`;
+      return `${head}\nDRAFT contract=${d.id} version=${d.version} status=editing\nDO finish contract revision and seal\nNEXT bk lead finish ${caller.task.id} --session ${caller.sessionId}`;
     }
     return `${head}\nDRAFT contract=${d.id} version=${d.version} status=editing\nWAIT for contract revision draft to be sealed`;
   }
@@ -56,13 +56,13 @@ export function formatTaskNext(
       caller.role === "planner" ||
       caller.role === "operator"
     ) {
-      return `${head}\nDO start/edit contract draft, add reqs and checks, then seal\nNEXT bk contract show ${caller.task.id}`;
+      return `${head}\nDO start/edit contract draft, add reqs and checks, then seal\nNEXT bk lead contract show ${caller.task.id}`;
     }
     return `${head}\nWAIT for sealed contract before work begins`;
   }
   if (caller.task.stage === "researching") {
     if (caller.role === "explorer" || caller.role === "operator") {
-      return `${head}\nCONTRACT ${caller.task.current_contract_id ?? "-"} draft=${ctx.activeResearchDraft?.id ?? "none"}\nDO gather findings with 'research add' and submit\nNEXT bk research submit ${caller.task.id} --summary "..." --if-version ${caller.task.version} --session ${caller.sessionId}`;
+      return `${head}\nCONTRACT ${caller.task.current_contract_id ?? "-"} draft=${ctx.activeResearchDraft?.id ?? "none"}\nDO gather findings with 'bk explore add' and finish\nNEXT bk explore finish ${caller.task.id} --summary "..." --session ${caller.sessionId}`;
     }
     return `${head}\nCONTRACT ${caller.task.current_contract_id ?? "-"}\nWAIT for explorer research submission`;
   }
@@ -76,15 +76,15 @@ export function formatTaskNext(
               .map((f) => f.id)
               .join(",") || "-"
           }`
-        : "DO add plan steps covering all mandatory reqs, then submit";
-      return `${head}\n${line2}\n${line3}\nNEXT bk plan submit ${caller.task.id} --summary "..." --if-version ${caller.task.version} --session ${caller.sessionId}`;
+        : "DO add plan steps covering all mandatory reqs, then finish";
+      return `${head}\n${line2}\n${line3}\nNEXT bk plan finish ${caller.task.id} --summary "..." --session ${caller.sessionId}`;
     }
     return `${head}\nCONTRACT ${caller.task.current_contract_id ?? "-"}\nWAIT for planner plan submission`;
   }
   if (caller.task.stage === "plan_review") {
     const planId = ctx.latestPlan?.id ?? "-";
     if (caller.role === "judge" || caller.role === "operator") {
-      return `${head}\nREAD plan=${planId} contract=${caller.task.current_contract_id ?? "-"}\nDO review plan and approve or reject\nNEXT bk show ${planId} --session ${caller.sessionId}`;
+      return `${head}\nREAD plan=${planId} contract=${caller.task.current_contract_id ?? "-"}\nDO review plan with 'bk review finish --approve|--reject'\nNEXT bk review show ${planId} --session ${caller.sessionId}`;
     }
     return `${head}\nREAD plan=${planId}\nWAIT for judge plan review`;
   }
@@ -99,7 +99,7 @@ export function formatTaskNext(
                 .map((f) => f.id)
                 .join(",")}`
             : "";
-        return `${head}\n${line2}\nFIX check ${ctx.failedRun.check_key} (${ctx.failedRun.id}) status=${ctx.failedRun.status}${suffix}\nNEXT bk work submit ${caller.task.id} --summary "..." --if-version ${caller.task.version} --session ${caller.sessionId}`;
+        return `${head}\n${line2}\nFIX check ${ctx.failedRun.check_key} (${ctx.failedRun.id}) status=${ctx.failedRun.status}${suffix}\nNEXT bk build finish ${caller.task.id} --summary "..." --session ${caller.sessionId}`;
       }
       if (ctx.latestRejectWorkReview) {
         const fids =
@@ -107,9 +107,9 @@ export function formatTaskNext(
             .slice(0, 3)
             .map((f) => f.id)
             .join(",") || "-";
-        return `${head}\n${line2}\nFIX review=${ctx.latestRejectWorkReview.id} findings=${fids}\nNEXT bk work submit ${caller.task.id} --summary "..." --if-version ${caller.task.version} --session ${caller.sessionId}`;
+        return `${head}\n${line2}\nFIX review=${ctx.latestRejectWorkReview.id} findings=${fids}\nNEXT bk build finish ${caller.task.id} --summary "..." --session ${caller.sessionId}`;
       }
-      return `${head}\n${line2}\nDO implement changes, commit clean tree, and submit work\nNEXT bk work submit ${caller.task.id} --summary "..." --if-version ${caller.task.version} --session ${caller.sessionId}`;
+      return `${head}\n${line2}\nDO implement changes, commit clean tree, and finish\nNEXT bk build finish ${caller.task.id} --summary "..." --session ${caller.sessionId}`;
     }
     return `${head}\nCONTRACT ${caller.task.current_contract_id ?? "-"}\nWAIT for builder work submission`;
   }
@@ -126,23 +126,23 @@ export function formatTaskNext(
       caller.role === "operator"
     ) {
       if (ctx.staleRuns > 0) {
-        return `${head}\nCHECK stale_runs=${ctx.staleRuns} pending=${pending}\nNEXT bk check recover ${caller.task.id}`;
+        return `${head}\nCHECK stale_runs=${ctx.staleRuns} pending=${pending}\nNEXT bk build check recover ${caller.task.id}`;
       }
-      return `${head}\nCHECK mandatory=${ctx.mandatoryPassed}/${ctx.mandatoryTotal} pending=${pending}\nNEXT bk check run ${caller.task.id} --all --session ${caller.sessionId}`;
+      return `${head}\nCHECK mandatory=${ctx.mandatoryPassed}/${ctx.mandatoryTotal} pending=${pending}\nNEXT bk build check run ${caller.task.id} --all --session ${caller.sessionId}`;
     }
     return `${head}\nCHECK mandatory=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nWAIT for verification checks`;
   }
   if (caller.task.stage === "work_review") {
     if (caller.role === "judge" || caller.role === "operator") {
-      return `${head}\nREAD work=${caller.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nDO review work and approve or reject\nNEXT bk show ${caller.task.current_work_id ?? ""} --session ${caller.sessionId}`;
+      return `${head}\nREAD work=${caller.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nDO review work with 'bk review finish --approve|--reject'\nNEXT bk review show ${caller.task.current_work_id ?? ""} --session ${caller.sessionId}`;
     }
     return `${head}\nREAD work=${caller.task.current_work_id ?? "-"} checks=${ctx.mandatoryPassed}/${ctx.mandatoryTotal}\nWAIT for judge work review`;
   }
   if (caller.task.stage === "verified") {
     if (caller.role === "operator") {
-      return `${head}\nDO deliver verified work=${caller.task.current_work_id ?? "-"}\nNEXT bk task deliver ${caller.task.id} --kind handoff --ref ... --note "..." --if-version ${caller.task.version}`;
+      return `${head}\nDO deliver verified work=${caller.task.current_work_id ?? "-"}\nNEXT bk lead finish ${caller.task.id} --kind handoff --ref main --note "..."`;
     }
-    return `${head}\nWAIT for operator 'task deliver ${caller.task.id} --kind handoff --ref ... --note ... --if-version ${caller.task.version}'`;
+    return `${head}\nWAIT for operator 'bk lead finish ${caller.task.id} --kind handoff --ref main --note "..."'`;
   }
   return `${head}\nCONTRACT ${caller.task.current_contract_id ?? "-"}\nWAIT stage ${caller.task.stage} workflow`;
 }
@@ -238,11 +238,22 @@ function handleContract(
       "requirement detail",
       4000,
     );
+    let key = p.flags.get("key");
+    if (key === undefined) {
+      const summary = engine.contractSummary(taskArg);
+      const existing = new Set(
+        summary.mode === "draft" ? summary.reqs.map((r) => r.req_key) : [],
+      );
+      let n = 1;
+      while (existing.has(`REQ-${n}`)) n++;
+      key = `REQ-${n}`;
+    }
+    const title = p.flags.get("title") ?? detail.split("\n")[0]!.slice(0, 80);
     const r = engine.addContractRequirement({
       task: taskArg,
       session: actorSession(p.flags),
-      key: getFlag(p.flags, "key"),
-      title: getFlag(p.flags, "title"),
+      key,
+      title,
       detail,
       mandatory: !p.bools.has("optional"),
       ...(p.flags.has("if-draft-version")
@@ -254,7 +265,7 @@ function handleContract(
           }
         : {}),
     });
-    return `OK draft=${r.id} version=${r.version}`;
+    return `OK key=${key} draft=${r.id} version=${r.version}`;
   }
   if (action === "req" && sub === "remove") {
     verifyFlags(p, ["task", "session", "key", "if-draft-version"], [3, 4]);
@@ -292,15 +303,31 @@ function handleContract(
       true,
     );
     usage(taskArg !== undefined, "Missing task ID");
-    const reqKeys = getFlag(p.flags, "reqs")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const summary = engine.contractSummary(taskArg);
+    let key = p.flags.get("key");
+    if (key === undefined) {
+      const existing = new Set(
+        summary.mode === "draft" ? summary.checks.map((c) => c.check_key) : [],
+      );
+      let n = 1;
+      while (existing.has(`ACC-${n}`)) n++;
+      key = `ACC-${n}`;
+    }
+    const reqKeys = p.flags.has("reqs")
+      ? getFlag(p.flags, "reqs")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : summary.mode === "draft"
+        ? summary.reqs.map((r) => r.req_key)
+        : [];
+    const title =
+      p.flags.get("title") ?? (p.passthrough.join(" ").slice(0, 80) || key);
     const r = engine.addContractCheck({
       task: taskArg,
       session: actorSession(p.flags),
-      key: getFlag(p.flags, "key"),
-      title: getFlag(p.flags, "title"),
+      key,
+      title,
       argv: p.passthrough,
       reqKeys,
       ...(p.flags.has("cwd") ? { cwd: getFlag(p.flags, "cwd") } : {}),
@@ -323,7 +350,7 @@ function handleContract(
           }
         : {}),
     });
-    return `OK draft=${r.id} version=${r.version}`;
+    return `OK key=${key} draft=${r.id} version=${r.version}`;
   }
   if (action === "check" && sub === "remove") {
     verifyFlags(p, ["task", "session", "key", "if-draft-version"], [3, 4]);

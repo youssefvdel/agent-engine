@@ -1,7 +1,74 @@
-import { utc, type Store } from "./db.ts";
+import { OPERATOR_SESSION, utc, type Store } from "./db.ts";
 import { unmetDependencies } from "./dependencies.ts";
+import { checkedRepository, git, readProjectMarker } from "./git.ts";
 import type { TaskRow } from "./model.ts";
 import type { Role } from "./validation.ts";
+
+/**
+ * If `repo` carries a local `.git/config` marker (`bitdesk.project`) matching
+ * this machine, atomically rebinds the stored path/git_dir after a folder move
+ * or rename. Returns the rebound project ID, or null if no match.
+ */
+export function autoRebindProjectFromMarker(
+  store: Store,
+  repo: { path: string; gitDir: string; format: "sha1" | "sha256" },
+): string | null {
+  const marker = readProjectMarker(repo.path);
+  if (!marker) return null;
+  const machine = store.machineId();
+  if (marker.machineId !== null && marker.machineId !== machine) return null;
+  const existing = store.db
+    .query<{ id: string; project_id: string }, [string, string]>(
+      "SELECT id, project_id FROM repository_bindings WHERE machine_id=? AND project_id=?",
+    )
+    .get(machine, marker.projectId);
+  if (!existing) return null;
+  return store.write(() => {
+    const stamp = utc();
+    store.db
+      .query(
+        "UPDATE repository_bindings SET absolute_path=?, git_dir=?, object_format=?, verified_at=? WHERE id=?",
+      )
+      .run(repo.path, repo.gitDir, repo.format, stamp, existing.id);
+    store.db
+      .query(
+        "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (NULL,?,'project.rebound',?,?)",
+      )
+      .run(
+        OPERATOR_SESSION,
+        JSON.stringify({
+          projectId: existing.project_id,
+          bindingId: existing.id,
+          path: repo.path,
+        }),
+        stamp,
+      );
+    return existing.project_id;
+  });
+}
+
+/**
+ * Resolves the registered project ID matching `cwd` (works from any subdir,
+ * linked Git worktree, or moved/renamed repo folder).
+ */
+export function projectIdForCwd(
+  store: Store,
+  cwd = process.cwd(),
+): string | null {
+  try {
+    const toplevel = git(cwd, "rev-parse", "--show-toplevel");
+    const repo = checkedRepository(toplevel);
+    const row = store.db
+      .query<{ project_id: string }, [string, string]>(
+        "SELECT project_id FROM repository_bindings WHERE machine_id=? AND git_dir=?",
+      )
+      .get(store.machineId(), repo.gitDir);
+    if (row) return row.project_id;
+    return autoRebindProjectFromMarker(store, repo);
+  } catch {
+    return null;
+  }
+}
 
 export type TaskStage = TaskRow["stage"];
 

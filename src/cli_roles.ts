@@ -1,18 +1,10 @@
-import {
-  actorSession,
-  callerSession,
-  parseCliArgs,
-  resolveTask,
-  verifyFlags,
-  type Parsed,
-} from "./cli_parser.ts";
-import { formatTaskNext } from "./cli_workflow.ts";
+import { parseCliArgs, verifyFlags, type Parsed } from "./cli_parser.ts";
 import type { Engine } from "./engine.ts";
 import { BitDeskError } from "./errors.ts";
 import {
   formatRoleQueue,
   isRoleCategory,
-  roleCategoryToInternal,
+  projectIdForCwd,
   roleInboxNotice,
   roleQueue,
   type RoleCategory,
@@ -35,7 +27,8 @@ export function formatRoleInbox(
   category: RoleCategory,
   flags: Map<string, string>,
 ): string {
-  const project = flags.get("project");
+  const project =
+    flags.get("project") ?? projectIdForCwd(engine.store) ?? undefined;
   const items = roleQueue(engine.store, category, project);
   const lines: string[] = [formatRoleQueue(category, items)];
   const session = flags.get("session") ?? process.env.BITDESK_SESSION;
@@ -53,41 +46,72 @@ export function formatRoleInbox(
 export function roleHelp(category: RoleCategory): string {
   switch (category) {
     case "lead":
-      return `bk lead <command> (orchestrator lane)
-  inbox [--project ID] [--session ID]
-  finish [TASK] [--kind merge|handoff|deploy] [--ref REF] [--note N]
-  start ... | task ... | contract ... | project ... | next [TASK] | claim [TASK]`;
+      return `bk lead <command> (starts & finishes tasks)
+  start --title T --goal G [--lane patch|feature] -- CHECK_ARGV...
+  inbox [--project ID]
+  finish [TASK] [--kind merge|handoff|deploy] [--ref REF] [--note N]  (seals draft or delivers verified)
+  task (new | list | assign | revoke | pause | resume | cancel)
+  contract (start | show | req add|remove | check add|remove)
+  project (add | list)`;
     case "explore":
-      return `bk explore <command> (explorer lane)
-  inbox [--project ID] [--session ID]
-  add [TASK] [--source S] [--req R] (--text D | --file BATCH) [--session ID]
-  finish [TASK] --summary S [--session ID]
-  (advanced: next | claim | submit)`;
+      return `bk explore <command> (researches codebase before planning)
+  inbox [--project ID]
+  add [TASK] [--source S] [--req R] --text TEXT [--session ID]  (separate multiple items with ---)
+  finish [TASK] --summary S [--session ID]  (hands off to plan)`;
     case "plan":
-      return `bk plan <command> (planner lane)
-  inbox [--project ID] [--session ID]
-  add [TASK] [--title T] [--reqs K1,K2] (--text D | --file BATCH) [--session ID]
-  finish [TASK] --summary S [--session ID]
-  (advanced: next | claim | step add|list | submit)`;
+      return `bk plan <command> (turns research into steps)
+  inbox [--project ID]
+  add [TASK] [--title T] [--reqs K1,K2] --text TEXT [--session ID]  (separate multiple items with ---)
+  finish [TASK] --summary S [--session ID]  (hands off to review)`;
     case "build":
-      return `bk build <command> (builder lane)
-  inbox [--project ID] [--session ID]
-  finish [TASK] --summary S [--worktree PATH] --session ID  (submit + run checks)
-  (advanced: next | claim | submit | check run|list|recover)`;
+      return `bk build <command> (commits work & runs checks)
+  inbox [--project ID]
+  finish [TASK] --summary S [--worktree PATH] --session ID  (submits + runs all checks)
+  check (run | list | recover)`;
     case "review":
-      return `bk review <command> (judge lane)
-  inbox [--project ID] [--session ID]
-  add [ID] [--severity blocker|major|minor] [--req R] (--text D | --file BATCH) --session ID
-  finish [ID] (--approve | --reject) --note N --session ID
-  (advanced: show <PL-*|W-*> | next | claim | finding add|resolve)`;
+      return `bk review <command> (reviews plan or finished work)
+  inbox [--project ID]
+  show <PL-*|W-*> [--session ID]
+  add [ID] [--severity blocker|major|minor] --text TEXT [--session ID]  (separate multiple items with ---)
+  resolve --finding F-... --artifact ID --resolution fixed|wontfix --text D [--session ID]
+  finish [ID] (--approve | --reject) --note N --session ID`;
   }
 }
 
+const REMOVED_ROLE_REDIRECTS: Record<string, string> = {
+  "lead:claim": "bk lead task assign",
+  "lead:next": "bk next",
+  "lead:contract:seal": "bk lead finish",
+  "lead:task:deliver": "bk lead finish",
+  "lead:task:claim": "automatic on add/finish",
+  "lead:task:release": "bk lead task revoke",
+  "lead:task:heartbeat": "automatic (leases auto-expire)",
+  "lead:task:graph":
+    "removed (file conflicts are auto-detected on build finish)",
+  "lead:task:depend":
+    "removed (file conflicts are auto-detected on build finish)",
+  "explore:next": "bk next",
+  "explore:claim": "automatic on bk explore add/finish",
+  "explore:submit": "bk explore finish",
+  "plan:next": "bk next",
+  "plan:claim": "automatic on bk plan add/finish",
+  "plan:step": "bk plan add (or bk show PL-*)",
+  "plan:submit": "bk plan finish",
+  "build:next": "bk next",
+  "build:claim": "automatic on bk build finish",
+  "build:submit": "bk build finish",
+  "review:next": "bk next",
+  "review:claim": "automatic on bk review add/finish",
+  "review:approve": "bk review finish --approve",
+  "review:reject": "bk review finish --reject",
+  "review:finding:add": "bk review add",
+  "review:finding:resolve": "bk review resolve",
+};
+
 /**
  * Rewrites a role-scoped CLI command (`lead|explore|plan|build|review`) into
- * the canonical single Engine dispatch argv. Returns null when the command is
- * handled directly by `dispatchRoleCommand` (inbox/next/claim/help) or is not
- * a role-scoped invocation.
+ * the canonical single Engine dispatch argv. Rejects removed redundant verbs
+ * with a direct 1-line replacement hint.
  */
 export function rewriteRoleArgs(args: string[]): {
   category: RoleCategory;
@@ -115,20 +139,24 @@ export function rewriteRoleArgs(args: string[]): {
   }
   const group = args[idx];
   const action = args[idx + 1];
+  const sub = args[idx + 2];
   const rest = [...prefix, ...args.slice(idx + 2)];
   if (!group || !isRoleCategory(group) || !action) return null;
-  if (action === "inbox" || action === "next" || action === "help") return null;
-  if (action === "claim" || action === "add" || action === "finish")
-    return null;
-  if (group === "explore" && (action === "add" || action === "submit")) {
-    return { category: group, targetArgs: ["research", action, ...rest] };
+  if (action === "inbox" || action === "help") return null;
+  if (action === "add" || action === "finish") return null;
+
+  const twoKey = `${group}:${action}`;
+  const threeKey = sub ? `${group}:${action}:${sub}` : "";
+  const redirect =
+    REMOVED_ROLE_REDIRECTS[threeKey] ?? REMOVED_ROLE_REDIRECTS[twoKey];
+  if (redirect) {
+    throw new BitDeskError(
+      "USAGE",
+      `'bk ${group} ${action}${threeKey && REMOVED_ROLE_REDIRECTS[threeKey] ? ` ${sub}` : ""}' was removed; use '${redirect}'`,
+      2,
+    );
   }
-  if (group === "plan" && (action === "step" || action === "submit")) {
-    return { category: group, targetArgs: ["plan", action, ...rest] };
-  }
-  if (group === "build" && action === "submit") {
-    return { category: group, targetArgs: ["work", "submit", ...rest] };
-  }
+
   if (group === "build" && action === "check") {
     return { category: group, targetArgs: ["check", ...rest] };
   }
@@ -136,8 +164,11 @@ export function rewriteRoleArgs(args: string[]): {
     if (action === "show") {
       return { category: group, targetArgs: ["show", ...rest] };
     }
-    if (action === "finding" || action === "approve" || action === "reject") {
-      return { category: group, targetArgs: ["review", action, ...rest] };
+    if (action === "resolve") {
+      return {
+        category: group,
+        targetArgs: ["review", "finding", "resolve", ...rest],
+      };
     }
   }
   if (group === "lead") {
@@ -165,49 +196,6 @@ export function handleRoleDirect(
   if (action === "inbox") {
     verifyFlags(p, ["project", "session"], 2);
     return formatRoleInbox(engine, category, p.flags);
-  }
-  if (action === "next") {
-    verifyFlags(p, ["task", "session"], [2, 3]);
-    const taskId = resolveTask(engine, p.words, p.flags);
-    const out = formatTaskNext(
-      engine,
-      engine.nextForCaller(
-        taskId,
-        actorSession(p.flags),
-        roleCategoryToInternal(category),
-      ),
-    );
-    return withRoleInboxNotice(engine, category, out, p.flags);
-  }
-  if (action === "claim") {
-    verifyFlags(p, ["task", "session"], [2, 3]);
-    const taskId = p.words[2] ?? p.flags.get("task");
-    if (!taskId) {
-      const queue = roleQueue(engine.store, category).filter(
-        (q) => q.paused === 0 && q.unmetCount === 0,
-      );
-      if (queue.length !== 1) {
-        throw new BitDeskError(
-          "USAGE",
-          `Pass task ID (found ${queue.length} claimable ${category} task(s))`,
-          2,
-        );
-      }
-      const r = engine.claim({
-        task: queue[0]!.taskId,
-        session: callerSession(p.flags),
-        role: roleCategoryToInternal(category),
-      });
-      const out = `OK assignment=${r.id} task=${r.task_id} role=${r.role} epoch=${r.lease_epoch} status=${r.status}`;
-      return withRoleInboxNotice(engine, category, out, p.flags);
-    }
-    const r = engine.claim({
-      task: taskId,
-      session: callerSession(p.flags),
-      role: roleCategoryToInternal(category),
-    });
-    const out = `OK assignment=${r.id} task=${r.task_id} role=${r.role} epoch=${r.lease_epoch} status=${r.status}`;
-    return withRoleInboxNotice(engine, category, out, p.flags);
   }
   return null;
 }

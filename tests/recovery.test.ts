@@ -718,7 +718,7 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
   const permWarn = dispatch(["doctor"], f.home);
   expect(permWarn).toContain("perms=warn");
   expect(permWarn).toContain("\nWARN ");
-  expect(permWarn).toContain("\nNEXT bk check recover");
+  expect(permWarn).toContain("\nNEXT bk build check recover");
   chmodSync(f.home, 0o700);
 
   // Doctor warnings: stale running check -> exit 0 (returns WARN + NEXT).
@@ -754,7 +754,7 @@ test("CLI dispatch supports backup, restore [--force], and detailed doctor exit/
   const staleWarn = dispatch(["doctor"], f.home);
   expect(staleWarn).toContain("stale_runs=1");
   expect(staleWarn).toContain("\nWARN stale_runs=1");
-  expect(staleWarn).toContain("\nNEXT bk check recover");
+  expect(staleWarn).toContain("\nNEXT bk build check recover");
   expect(dispatch(["build", "check", "recover", task.id], f.home)).toBe(
     "OK recovered=1",
   );
@@ -850,17 +850,8 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     ],
     f.home,
   );
-  dispatch(
-    [
-      "lead",
-      "contract",
-      "seal",
-      task.id,
-      "--if-draft-version",
-      "2",
-      "--if-version",
-      "0",
-    ],
+  await dispatchAsync(
+    ["lead", "finish", task.id, "--if-draft-version", "2", "--if-version", "0"],
     f.home,
   );
 
@@ -886,13 +877,10 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
       ],
       f.home,
     );
-    dispatch(
-      ["lead", "task", "claim", task.id, "--role", roleName, "--session", sid],
-      f.home,
-    );
+    f.engine.claim({ task: task.id, role: roleName, session: sid });
   }
 
-  // 1. research submit --key
+  // 1. explore finish --key
   dispatch(
     [
       "explore",
@@ -914,51 +902,43 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   const resVer = f.engine.task(task.id).version;
   const resArgs = [
     "explore",
-    "submit",
+    "finish",
     task.id,
     "--summary",
     "Research done",
     "--if-version",
     String(resVer),
-    "--if-draft-version",
-    "1",
     "--session",
     sExp,
     "--key",
     "k-research-1",
   ];
-  const resOut1 = dispatch(resArgs, f.home);
+  const resOut1 = await dispatchAsync(resArgs, f.home);
   expect(resOut1).toContain("stage=planning");
-  expect(dispatch(resArgs, f.home)).toBe(resOut1);
-  expectBitDeskError(
-    () =>
-      dispatch(
-        [
-          "explore",
-          "submit",
-          task.id,
-          "--summary",
-          "Different summary",
-          "--if-version",
-          String(resVer),
-          "--if-draft-version",
-          "1",
-          "--session",
-          sExp,
-          "--key",
-          "k-research-1",
-        ],
-        f.home,
-      ),
-    "IDEMPOTENCY_CONFLICT",
-    5,
-  );
+  expect(await dispatchAsync(resArgs, f.home)).toBe(resOut1);
+  await expect(
+    dispatchAsync(
+      [
+        "explore",
+        "finish",
+        task.id,
+        "--summary",
+        "Different summary",
+        "--if-version",
+        String(resVer),
+        "--session",
+        sExp,
+        "--key",
+        "k-research-1",
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
 
-  // 2. plan submit --key
+  // 2. plan finish --key
   dispatch(
     [
       "plan",
-      "step",
       "add",
       task.id,
       "--key",
@@ -977,53 +957,47 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   const planVer = f.engine.task(task.id).version;
   const planArgs = [
     "plan",
-    "submit",
+    "finish",
     task.id,
     "--summary",
     "Plan ready",
     "--if-version",
     String(planVer),
-    "--if-draft-version",
-    "1",
     "--session",
     sPlan,
     "--key",
     "k-plan-1",
   ];
-  const planOut1 = dispatch(planArgs, f.home);
+  const planOut1 = await dispatchAsync(planArgs, f.home);
   const planId = /plan=([^\s]+)/.exec(planOut1)![1]!;
   expect(planOut1).toContain("stage=plan_review");
-  expect(dispatch(planArgs, f.home)).toBe(planOut1);
-  expectBitDeskError(
-    () =>
-      dispatch(
-        [
-          "plan",
-          "submit",
-          task.id,
-          "--summary",
-          "Changed plan",
-          "--if-version",
-          String(planVer),
-          "--if-draft-version",
-          "1",
-          "--session",
-          sPlan,
-          "--key",
-          "k-plan-1",
-        ],
-        f.home,
-      ),
-    "IDEMPOTENCY_CONFLICT",
-    5,
-  );
+  expect(await dispatchAsync(planArgs, f.home)).toBe(planOut1);
+  await expect(
+    dispatchAsync(
+      [
+        "plan",
+        "finish",
+        task.id,
+        "--summary",
+        "Changed plan",
+        "--if-version",
+        String(planVer),
+        "--session",
+        sPlan,
+        "--key",
+        "k-plan-1",
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
 
   // Approve plan so builder can submit work.
   const planApproveVer = f.engine.task(task.id).version;
   const planApproveArgs = [
     "review",
-    "approve",
+    "finish",
     planId,
+    "--approve",
     "--note",
     "Plan looks solid",
     "--if-version",
@@ -1033,17 +1007,17 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     "--key",
     "k-plan-approve",
   ];
-  const planApproveOut = dispatch(planApproveArgs, f.home);
+  const planApproveOut = await dispatchAsync(planApproveArgs, f.home);
   expect(planApproveOut).toContain("stage=building");
 
-  // 3. work submit --key
+  // 3. build finish --key
   writeFileSync(join(f.repo, "app.ts"), "export const v = 2;\n");
   execFileSync("git", ["-C", f.repo, "add", "."]);
   execFileSync("git", ["-C", f.repo, "commit", "-qm", "v2"]);
   const workVer1 = f.engine.task(task.id).version;
   const workArgs1 = [
     "build",
-    "submit",
+    "finish",
     task.id,
     "--summary",
     "Work v1",
@@ -1054,17 +1028,10 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     "--key",
     "k-work-1",
   ];
-  const workOut1 = dispatch(workArgs1, f.home);
+  const workOut1 = await dispatchAsync(workArgs1, f.home);
   const workId1 = /work=([^\s]+)/.exec(workOut1)![1]!;
-  expect(workOut1).toContain("stage=verifying");
-  expect(dispatch(workArgs1, f.home)).toBe(workOut1);
-
-  await dispatchAsync(
-    ["build", "check", "run", task.id, "--all", "--session", sBuild],
-    f.home,
-  );
-  // Replay work submit after stage advanced to work_review!
-  expect(dispatch(workArgs1, f.home).split("\n")[0]).toBe(
+  expect(workOut1).toContain("stage=work_review");
+  expect((await dispatchAsync(workArgs1, f.home)).split("\n")[0]).toBe(
     workOut1.split("\n")[0],
   );
 
@@ -1072,8 +1039,9 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   const rejVer = f.engine.task(task.id).version;
   const rejArgs = [
     "review",
-    "reject",
+    "finish",
     workId1,
+    "--reject",
     "--note",
     "Needs v3",
     "--if-version",
@@ -1083,30 +1051,28 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     "--key",
     "k-work-reject",
   ];
-  const rejOut = dispatch(rejArgs, f.home);
+  const rejOut = await dispatchAsync(rejArgs, f.home);
   expect(rejOut).toContain("stage=building");
-  expect(dispatch(rejArgs, f.home)).toBe(rejOut);
-  expectBitDeskError(
-    () =>
-      dispatch(
-        [
-          "review",
-          "reject",
-          workId1,
-          "--note",
-          "Different reject note",
-          "--if-version",
-          String(rejVer),
-          "--session",
-          sJudge,
-          "--key",
-          "k-work-reject",
-        ],
-        f.home,
-      ),
-    "IDEMPOTENCY_CONFLICT",
-    5,
-  );
+  expect(await dispatchAsync(rejArgs, f.home)).toBe(rejOut);
+  await expect(
+    dispatchAsync(
+      [
+        "review",
+        "finish",
+        workId1,
+        "--reject",
+        "--note",
+        "Different reject note",
+        "--if-version",
+        String(rejVer),
+        "--session",
+        sJudge,
+        "--key",
+        "k-work-reject",
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
 
   // Resubmit work v2, resolve finding, run checks.
   const findingId = f.engine.store.db
@@ -1118,10 +1084,10 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   execFileSync("git", ["-C", f.repo, "add", "."]);
   execFileSync("git", ["-C", f.repo, "commit", "-qm", "v3"]);
   const workVer2 = f.engine.task(task.id).version;
-  const workOut2 = dispatch(
+  const workOut2 = await dispatchAsync(
     [
       "build",
-      "submit",
+      "finish",
       task.id,
       "--summary",
       "Work v2",
@@ -1136,7 +1102,6 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
   dispatch(
     [
       "review",
-      "finding",
       "resolve",
       "--finding",
       findingId,
@@ -1151,17 +1116,14 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     ],
     f.home,
   );
-  await dispatchAsync(
-    ["build", "check", "run", task.id, "--all", "--session", sBuild],
-    f.home,
-  );
 
   // 5. review approve --key (even after stage advances to delivered & session released!)
   const appVer = f.engine.task(task.id).version;
   const appArgs = [
     "review",
-    "approve",
+    "finish",
     workId2,
+    "--approve",
     "--note",
     "LGTM v3",
     "--if-version",
@@ -1171,15 +1133,14 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     "--key",
     "k-work-approve",
   ];
-  const appOut = dispatch(appArgs, f.home);
+  const appOut = await dispatchAsync(appArgs, f.home);
   expect(appOut).toContain("stage=verified");
 
-  // 6. task deliver --key
+  // 6. lead finish (deliver) --key
   const delVer = f.engine.task(task.id).version;
   const delArgs = [
     "lead",
-    "task",
-    "deliver",
+    "finish",
     task.id,
     "--kind",
     "handoff",
@@ -1192,7 +1153,7 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     "--key",
     "k-deliver-1",
   ];
-  const delOut = dispatch(delArgs, f.home);
+  const delOut = await dispatchAsync(delArgs, f.home);
   expect(delOut).toContain("stage=delivered");
 
   // Release all roles & close sessions, then verify all prior --key operations still replay cleanly!
@@ -1202,61 +1163,57 @@ test("CLI workflow mutations replay idempotently with --key even after stage/lea
     ["builder", sBuild],
     ["judge", sJudge],
   ] as const) {
-    dispatch(
-      [
-        "lead",
-        "task",
-        "release",
-        task.id,
-        "--role",
-        roleName,
-        "--session",
-        sid,
-      ],
-      f.home,
-    );
+    f.engine.releaseAssignment({
+      task: task.id,
+      role: roleName,
+      session: sid,
+    });
     dispatch(
       ["session", "close", "--session", sid, "--reason", "done"],
       f.home,
     );
   }
 
-  expect(dispatch(resArgs, f.home).split("\n")[0]).toBe(resOut1.split("\n")[0]);
-  expect(dispatch(planArgs, f.home).split("\n")[0]).toBe(
+  expect((await dispatchAsync(resArgs, f.home)).split("\n")[0]).toBe(
+    resOut1.split("\n")[0],
+  );
+  expect((await dispatchAsync(planArgs, f.home)).split("\n")[0]).toBe(
     planOut1.split("\n")[0],
   );
-  expect(dispatch(planApproveArgs, f.home).split("\n")[0]).toBe(
+  expect((await dispatchAsync(planApproveArgs, f.home)).split("\n")[0]).toBe(
     planApproveOut.split("\n")[0],
   );
-  expect(dispatch(workArgs1, f.home).split("\n")[0]).toBe(
+  expect((await dispatchAsync(workArgs1, f.home)).split("\n")[0]).toBe(
     workOut1.split("\n")[0],
   );
-  expect(dispatch(rejArgs, f.home).split("\n")[0]).toBe(rejOut.split("\n")[0]);
-  expect(dispatch(appArgs, f.home).split("\n")[0]).toBe(appOut.split("\n")[0]);
-  expect(dispatch(delArgs, f.home).split("\n")[0]).toBe(delOut.split("\n")[0]);
-
-  expectBitDeskError(
-    () =>
-      dispatch(
-        [
-          "lead",
-          "task",
-          "deliver",
-          task.id,
-          "--kind",
-          "merge",
-          "--ref",
-          "main",
-          "--note",
-          "Shipped",
-          "--if-version",
-          String(delVer),
-          "--key",
-          "k-deliver-1",
-        ],
-        f.home,
-      ),
-    "IDEMPOTENCY_CONFLICT",
-    5,
+  expect((await dispatchAsync(rejArgs, f.home)).split("\n")[0]).toBe(
+    rejOut.split("\n")[0],
   );
+  expect((await dispatchAsync(appArgs, f.home)).split("\n")[0]).toBe(
+    appOut.split("\n")[0],
+  );
+  expect((await dispatchAsync(delArgs, f.home)).split("\n")[0]).toBe(
+    delOut.split("\n")[0],
+  );
+
+  await expect(
+    dispatchAsync(
+      [
+        "lead",
+        "finish",
+        task.id,
+        "--kind",
+        "merge",
+        "--ref",
+        "main",
+        "--note",
+        "Shipped",
+        "--if-version",
+        String(delVer),
+        "--key",
+        "k-deliver-1",
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
 });

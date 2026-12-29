@@ -1,0 +1,22 @@
+---
+name: bk-explore
+description: Research a feature task and hand findings to the planner with `bk explore`.
+---
+
+# `bk explore`
+
+```sh
+# 1. Check waiting research tasks (auto-scoped to current repo)
+bk explore inbox
+
+# 2. Record 1 or more findings in 1 call (auto-claims task & generates R1, R2...)
+bk explore add --text "source: src/auth.ts:10
+req: REQ-1
+Expiry checked without clock skew tolerance.
+---
+source: tests/auth.test.ts
+No test covers refresh within 30s of expiry."
+
+# 3. Hand off to planner
+bk explore finish --summary "Mapped auth entry points and test gaps"
+```

@@ -34,7 +34,9 @@ import {
   type HostMessage,
   type ToolAfterEvent,
 } from "../adapters/opencode/shaping.ts";
-import { dispatch } from "../src/cli.ts";
+import { dispatch, dispatchAsync } from "../src/cli.ts";
+import { Store } from "../src/db.ts";
+import { Engine } from "../src/engine.ts";
 
 const tempDirs: string[] = [];
 
@@ -431,19 +433,18 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
     ],
     home,
   );
-  dispatch(
-    [
-      "lead",
-      "task",
-      "claim",
-      taskId,
-      "--role",
-      "builder",
-      "--session",
-      builderSess,
-    ],
-    home,
-  );
+  {
+    const st = new Store({ home });
+    try {
+      new Engine(st).claim({
+        task: taskId,
+        session: builderSess,
+        role: "builder",
+      });
+    } finally {
+      st.close();
+    }
+  }
   dispatch(
     [
       "lead",
@@ -459,19 +460,18 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
     ],
     home,
   );
-  dispatch(
-    [
-      "lead",
-      "task",
-      "claim",
-      taskId,
-      "--role",
-      "judge",
-      "--session",
-      judgeSess,
-    ],
-    home,
-  );
+  {
+    const st = new Store({ home });
+    try {
+      new Engine(st).claim({
+        task: taskId,
+        session: judgeSess,
+        role: "judge",
+      });
+    } finally {
+      st.close();
+    }
+  }
   dispatch(["lead", "contract", "start", taskId], home);
   dispatch(
     [
@@ -513,17 +513,8 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
     ],
     home,
   );
-  dispatch(
-    [
-      "lead",
-      "contract",
-      "seal",
-      taskId,
-      "--if-draft-version",
-      "2",
-      "--if-version",
-      "4",
-    ],
+  await dispatchAsync(
+    ["lead", "finish", taskId, "--if-draft-version", "2", "--if-version", "4"],
     home,
   );
 
@@ -589,12 +580,8 @@ test("bk_* tools execute real BitDesk CLI end-to-end without shell interpolation
       {},
     );
     expect(submitRes.content).toContain("OK work=");
+    expect(submitRes.content).toContain("passed=1 failed=0 stage=work_review");
     const workId = /work=(\S+)/.exec(submitRes.content)![1]!;
-
-    const checkRes = await tools
-      .get("bk_check_run")!
-      .execute({ task: taskId, all: true, session: builderSess }, {});
-    expect(checkRes.content).toContain("passed=1 failed=0 stage=work_review");
 
     const reviewRes = await tools
       .get("bk_review_show")!

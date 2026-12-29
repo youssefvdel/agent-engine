@@ -267,11 +267,10 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
     ),
   ).toContain("version=2");
   expect(
-    dispatch(
+    await dispatchAsync(
       [
         "lead",
-        "contract",
-        "seal",
+        "finish",
         task.id,
         "--if-draft-version",
         "2",
@@ -286,7 +285,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
 
   // Stage: researching
   expect(checkNext(team.sessions.explorer, "researching")).toContain(
-    "research submit",
+    "bk explore finish",
   );
   expect(checkNext(team.sessions.planner, "researching")).toContain("WAIT");
   const researchFile = join(f.root, "research.txt");
@@ -301,8 +300,8 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
         "R1",
         "--source",
         "app.ts",
-        "--text-file",
-        researchFile,
+        "--text",
+        "Inspected src/app.ts and module layout",
         "--req",
         "REQ-1",
         "--session",
@@ -311,20 +310,18 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
       f.home,
     ).split("\n")[0],
   ).toBe(
-    `OK draft=${f.engine.store.db.query<{ id: string }, [string]>("SELECT id FROM research_drafts WHERE task_id=?").get(task.id)!.id} version=1`,
+    `OK draft=${f.engine.store.db.query<{ id: string }, [string]>("SELECT id FROM research_drafts WHERE task_id=?").get(task.id)!.id} key=R1 version=1`,
   );
   tVer = f.engine.task(task.id).version;
-  const rsOut = dispatch(
+  const rsOut = await dispatchAsync(
     [
       "explore",
-      "submit",
+      "finish",
       task.id,
       "--summary",
       "Codebase ready for feature",
       "--if-version",
       String(tVer),
-      "--if-draft-version",
-      "1",
       "--session",
       team.sessions.explorer,
       "--key",
@@ -342,7 +339,9 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   expect(artReqsRs?.cnt).toBe(1);
 
   // Stage: planning
-  expect(checkNext(team.sessions.planner, "planning")).toContain("plan submit");
+  expect(checkNext(team.sessions.planner, "planning")).toContain(
+    "bk plan finish",
+  );
   expect(checkNext(team.sessions.builder, "planning")).toContain("WAIT");
   const stepFile = join(f.root, "step.txt");
   writeFileSync(stepFile, "Create feature.ts exporting featureOk = true");
@@ -350,15 +349,14 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
     dispatch(
       [
         "plan",
-        "step",
         "add",
         task.id,
         "--key",
         "P-1",
         "--title",
         "Add feature module",
-        "--text-file",
-        stepFile,
+        "--text",
+        "Create feature.ts exporting featureOk = true",
         "--reqs",
         "REQ-1",
         "--session",
@@ -367,21 +365,17 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
       f.home,
     ),
   ).toContain("version=1");
-  expect(dispatch(["plan", "step", "list", task.id], f.home)).toContain(
-    'STEP P-1 "Add feature module" reqs=REQ-1',
-  );
+  expect(f.engine.planStepList(task.id)[0]?.title).toBe("Add feature module");
   tVer = f.engine.task(task.id).version;
-  const plOut = dispatch(
+  const plOut = await dispatchAsync(
     [
       "plan",
-      "submit",
+      "finish",
       task.id,
       "--summary",
       "Single-step feature plan",
       "--if-version",
       String(tVer),
-      "--if-draft-version",
-      "1",
       "--session",
       team.sessions.planner,
       "--key",
@@ -410,11 +404,12 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   ).toContain(`ARTIFACT ${plId} kind=plan`);
   tVer = f.engine.task(task.id).version;
   expect(
-    dispatch(
+    await dispatchAsync(
       [
         "review",
-        "approve",
+        "finish",
         plId,
+        "--approve",
         "--note",
         "Plan covers REQ-1 cleanly",
         "--if-version",
@@ -428,14 +423,16 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   expect(f.engine.task(task.id).current_plan_id).toBe(plId);
 
   // Stage: building
-  expect(checkNext(team.sessions.builder, "building")).toContain("work submit");
+  expect(checkNext(team.sessions.builder, "building")).toContain(
+    "bk build finish",
+  );
   expect(checkNext(team.sessions.judge, "building")).toContain("WAIT");
   commitRepoFile(f.repo, "feature.ts", "export const featureOk = true;\n");
   tVer = f.engine.task(task.id).version;
-  const workOut = dispatch(
+  const workOut = await dispatchAsync(
     [
       "build",
-      "submit",
+      "finish",
       task.id,
       "--summary",
       "Implemented feature.ts",
@@ -446,7 +443,7 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
     ],
     f.home,
   );
-  expect(workOut).toContain("stage=verifying");
+  expect(workOut).toContain("stage=work_review");
   const workId = field(workOut, "work");
   const workArtifact = f.engine.store.db
     .query<{ plan_artifact_id: string | null }, [string]>(
@@ -455,23 +452,6 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
     .get(workId);
   expect(workArtifact?.plan_artifact_id).toBe(plId);
 
-  // Stage: verifying
-  expect(checkNext(team.sessions.builder, "verifying")).toContain("check run");
-  expect(checkNext(team.sessions.explorer, "verifying")).toContain("WAIT");
-  const checkOut = await dispatchAsync(
-    [
-      "build",
-      "check",
-      "run",
-      task.id,
-      "--all",
-      "--session",
-      team.sessions.builder,
-    ],
-    f.home,
-  );
-  expect(checkOut).toContain("stage=work_review");
-
   // Stage: work_review
   expect(checkNext(team.sessions.judge, "work_review")).toContain(
     `show ${workId}`,
@@ -479,11 +459,12 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
   expect(checkNext(team.sessions.builder, "work_review")).toContain("WAIT");
   tVer = f.engine.task(task.id).version;
   expect(
-    dispatch(
+    await dispatchAsync(
       [
         "review",
-        "approve",
+        "finish",
         workId,
+        "--approve",
         "--note",
         "Feature verified",
         "--if-version",
@@ -497,16 +478,15 @@ test("happy-path feature lane reaches delivered via CLI with <=4 line task next 
 
   // Stage: verified
   expect(checkNext(team.sessions.builder, "verified")).toContain("WAIT");
-  expect(checkNext(OPERATOR_SESSION, "verified")).toContain("task deliver");
+  expect(checkNext(OPERATOR_SESSION, "verified")).toContain("bk lead finish");
 
   // Stage: delivered
   tVer = f.engine.task(task.id).version;
   expect(
-    dispatch(
+    await dispatchAsync(
       [
         "lead",
-        "task",
-        "deliver",
+        "finish",
         task.id,
         "--kind",
         "handoff",
@@ -761,7 +741,6 @@ test("plan review reject -> planning -> resolve -> new plan -> approve repair cy
   const resolvedOut = dispatch(
     [
       "review",
-      "finding",
       "resolve",
       "--finding",
       findingRow.id,
@@ -1018,7 +997,7 @@ test("contract start --revise + seal rev>=2 invalidates plans/work, abandons dra
     f.home,
   );
   expect(nextDuringRevise).toContain("DRAFT contract=");
-  expect(nextDuringRevise).toContain("contract seal");
+  expect(nextDuringRevise).toContain("bk lead finish");
   expect(nextDuringRevise.split("\n").length).toBeLessThanOrEqual(4);
 
   // Edit and seal rev=2 contract (without waiver -> resets to researching)

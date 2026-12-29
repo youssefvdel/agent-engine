@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchAsync } from "../src/cli.ts";
@@ -75,6 +81,10 @@ test("parseAddBlocks parses single and multi-block --- notes and rejects empty b
   expect(() => parseAddBlocks("source: only-header.ts")).toThrow(
     "missing body text",
   );
+  // Unknown label lines stay in body text rather than being eaten as headers.
+  const prose = parseAddBlocks("note: keep this line in body");
+  expect(prose[0]?.headers.size).toBe(0);
+  expect(prose[0]?.body).toBe("note: keep this line in body");
 });
 
 test("full feature lane runs end-to-end with only inbox / add / finish", async () => {
@@ -106,7 +116,7 @@ test("full feature lane runs end-to-end with only inbox / add / finish", async (
     ],
     f.home,
   );
-  const taskId = /task=(T-[a-f0-9]+)/.exec(startOut)![1]!;
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
 
   // Offer roles (agents never have to run `claim` manually!)
   for (const [role, session] of [
@@ -123,48 +133,52 @@ test("full feature lane runs end-to-end with only inbox / add / finish", async (
     });
   }
 
-  // Explorer: batch add 2 notes with auto-generated keys R1, R2 -> finish
-  const notesFile = join(f.root, "notes.md");
-  writeFileSync(
-    notesFile,
-    [
-      "source: README.md",
-      "req: REQ-1",
-      "Repo baseline confirmed.",
-      "---",
-      "source: src/app.ts",
-      "No existing handler found.",
-    ].join("\n"),
-  );
+  // Explorer: batch add 2 notes inline with --text + --- (no temp file!) -> finish
   const expAdd = await dispatchAsync(
-    ["explore", "add", "--file", notesFile, "--session", sExp],
+    [
+      "explore",
+      "add",
+      "--text",
+      [
+        "source: README.md",
+        "req: REQ-1",
+        "Repo baseline confirmed.",
+        "---",
+        "source: src/app.ts",
+        "No existing handler found.",
+      ].join("\n"),
+      "--session",
+      sExp,
+    ],
     f.home,
   );
-  expect(expAdd).toContain("OK added=2");
+  expect(expAdd).toContain("OK added=2 keys=R1,R2");
   const expFin = await dispatchAsync(
     ["explore", "finish", "--summary", "Research done", "--session", sExp],
     f.home,
   );
   expect(expFin).toContain("stage=planning");
 
-  // Planner: batch add 2 steps with auto-generated keys S1, S2 -> finish
-  const planFile = join(f.root, "plan.md");
-  writeFileSync(
-    planFile,
-    [
-      "title: Add feature file",
-      "reqs: REQ-1",
-      "Create feature.txt with verified content.",
-      "---",
-      "title: Commit cleanly",
-      "Stage and commit feature.txt.",
-    ].join("\n"),
-  );
+  // Planner: batch add 2 steps inline with --text + --- -> finish
   const planAdd = await dispatchAsync(
-    ["plan", "add", "--file", planFile, "--session", sPlan],
+    [
+      "plan",
+      "add",
+      "--text",
+      [
+        "title: Add feature file",
+        "reqs: REQ-1",
+        "Create feature.txt with verified content.",
+        "---",
+        "title: Commit cleanly",
+        "Stage and commit feature.txt.",
+      ].join("\n"),
+      "--session",
+      sPlan,
+    ],
     f.home,
   );
-  expect(planAdd).toContain("OK added=2");
+  expect(planAdd).toContain("OK added=2 keys=S1,S2");
   const planFin = await dispatchAsync(
     ["plan", "finish", "--summary", "Two-step plan", "--session", sPlan],
     f.home,
@@ -277,7 +291,7 @@ test("workSubmit detects overlapping Git files across active tasks without manua
     ],
     f.home,
   );
-  const t1 = /task=(T-[a-f0-9]+)/.exec(t1Out)![1]!;
+  const t1 = /task=(T-[A-Za-z0-9]+)/.exec(t1Out)![1]!;
   const t2Out = await dispatchAsync(
     [
       "lead",
@@ -298,7 +312,7 @@ test("workSubmit detects overlapping Git files across active tasks without manua
     ],
     f.home,
   );
-  const t2 = /task=(T-[a-f0-9]+)/.exec(t2Out)![1]!;
+  const t2 = /task=(T-[A-Za-z0-9]+)/.exec(t2Out)![1]!;
 
   writeFileSync(join(f.repo, "shared.ts"), "export const v = 1;\n");
   execFileSync("git", ["-C", f.repo, "add", "shared.ts"]);
@@ -307,7 +321,7 @@ test("workSubmit detects overlapping Git files across active tasks without manua
   const sub1 = await dispatchAsync(
     [
       "build",
-      "submit",
+      "finish",
       t1,
       "--summary",
       "Touched shared.ts",
@@ -327,7 +341,7 @@ test("workSubmit detects overlapping Git files across active tasks without manua
   const sub2 = await dispatchAsync(
     [
       "build",
-      "submit",
+      "finish",
       t2,
       "--summary",
       "Also touched shared.ts",
@@ -369,7 +383,7 @@ test("message send auto-routes when --to and --task are omitted", async () => {
     ],
     f.home,
   );
-  const taskId = /task=(T-[a-f0-9]+)/.exec(startOut)![1]!;
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
   f.engine.claim({ task: taskId, session: sBuild, role: "builder" });
   f.engine.assign({
     task: taskId,
@@ -384,4 +398,373 @@ test("message send auto-routes when --to and --task are omitted", async () => {
   );
   expect(sent).toContain(`to=${sJudge}`);
   expect(f.engine.inbox(sJudge)[0]?.body).toBe("Ready for your eyes");
+});
+
+test("pull-based feature lane runs with zero assign and zero claim calls, and enforces exclusivity", async () => {
+  const f = makeFixture();
+  const aExp = f.engine.registerAgent({ name: "exp", provider: "local" });
+  const aPlan = f.engine.registerAgent({ name: "plan", provider: "local" });
+  const aBuild = f.engine.registerAgent({ name: "build", provider: "local" });
+  const aJudge = f.engine.registerAgent({ name: "judge", provider: "local" });
+  const aOther = f.engine.registerAgent({ name: "other", provider: "local" });
+  const sExp = f.engine.startSession({ agent: aExp.id, adapter: "cli" }).id;
+  const sPlan = f.engine.startSession({ agent: aPlan.id, adapter: "cli" }).id;
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const sJudge = f.engine.startSession({ agent: aJudge.id, adapter: "cli" }).id;
+  const sOther = f.engine.startSession({ agent: aOther.id, adapter: "cli" }).id;
+
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Zero assign feature",
+      "--goal",
+      "Agents pull work straight from role queues",
+      "--lane",
+      "feature",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  // Explorer pulls directly from unassigned queue — no `assign` or `claim`!
+  const expAdd = await dispatchAsync(
+    [
+      "explore",
+      "add",
+      "--source",
+      "README.md",
+      "--text",
+      "Initial survey",
+      "--session",
+      sExp,
+    ],
+    f.home,
+  );
+  expect(expAdd).toContain("OK draft=");
+  // Another session cannot steal the claimed explorer role.
+  await expect(
+    dispatchAsync(
+      ["explore", "add", taskId, "--text", "Hijack", "--session", sOther],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "ROLE_DENIED" });
+  const expFin = await dispatchAsync(
+    ["explore", "finish", "--summary", "Survey done", "--session", sExp],
+    f.home,
+  );
+  expect(expFin).toContain("stage=planning");
+
+  // Same explorer session cannot self-claim a second live role on the same task.
+  await expect(
+    dispatchAsync(
+      [
+        "plan",
+        "add",
+        taskId,
+        "--reqs",
+        "REQ-1",
+        "--text",
+        "Conflict",
+        "--session",
+        sExp,
+      ],
+      f.home,
+    ),
+  ).rejects.toThrow("already holds live role explorer");
+
+  // Planner pulls directly from unassigned queue.
+  await dispatchAsync(
+    [
+      "plan",
+      "add",
+      "--title",
+      "Write output",
+      "--reqs",
+      "REQ-1",
+      "--text",
+      "Create out.txt",
+      "--session",
+      sPlan,
+    ],
+    f.home,
+  );
+  const planFin = await dispatchAsync(
+    ["plan", "finish", "--summary", "Plan ready", "--session", sPlan],
+    f.home,
+  );
+  expect(planFin).toContain("stage=plan_review");
+
+  // Judge pulls directly from unassigned queue and approves plan.
+  const revPlan = await dispatchAsync(
+    [
+      "review",
+      "finish",
+      "--approve",
+      "--note",
+      "Plan good",
+      "--session",
+      sJudge,
+    ],
+    f.home,
+  );
+  expect(revPlan).toContain("stage=building");
+
+  // Builder pulls directly and runs build finish (submit + runAllChecks).
+  writeFileSync(join(f.repo, "out.txt"), "ok\n");
+  execFileSync("git", ["-C", f.repo, "add", "out.txt"]);
+  execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "feat: out"]);
+  const buildFin = await dispatchAsync(
+    [
+      "build",
+      "finish",
+      "--summary",
+      "Added out.txt",
+      "--worktree",
+      f.repo,
+      "--session",
+      sBuild,
+    ],
+    f.home,
+  );
+  expect(buildFin).toContain("stage=work_review");
+
+  // runAllChecks MUST have dropped a handoff notice into the judge's inbox!
+  const judgeMsgs = f.engine.inbox(sJudge);
+  expect(judgeMsgs.some((m) => m.body.includes("ready for work review"))).toBe(
+    true,
+  );
+
+  // Rejecting with a finding includes the finding summary in the builder's notice!
+  await dispatchAsync(
+    [
+      "review",
+      "add",
+      "--severity",
+      "blocker",
+      "--text",
+      "Missing edge case guard for empty file",
+      "--session",
+      sJudge,
+    ],
+    f.home,
+  );
+  const rej = await dispatchAsync(
+    [
+      "review",
+      "finish",
+      "--reject",
+      "--note",
+      "Please fix blocker",
+      "--session",
+      sJudge,
+    ],
+    f.home,
+  );
+  expect(rej).toContain("stage=building");
+  const buildMsgs = f.engine.inbox(sBuild);
+  expect(
+    buildMsgs.some((m) =>
+      m.body.includes("[blocker] Missing edge case guard for empty file"),
+    ),
+  ).toBe(true);
+});
+
+test("lead task assign supports optional --if-version and --role while rejecting stale explicit version", async () => {
+  const f = makeFixture();
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Optional flags",
+      "--goal",
+      "Infer role and version",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  // Explicit stale --if-version still fails with VERSION_CONFLICT.
+  await expect(
+    dispatchAsync(
+      ["lead", "task", "assign", taskId, "--to", sBuild, "--if-version", "99"],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+
+  // Omitting both --role and --if-version infers builder (for building stage) and current version.
+  const out = await dispatchAsync(
+    ["lead", "task", "assign", taskId, "--to", sBuild],
+    f.home,
+  );
+  expect(out).toContain("role=builder");
+  expect(out).toContain("status=offered");
+});
+
+test("Git cwd auto-detects project for inbox, add, finish, and lead task list (including subdirs)", async () => {
+  const f = makeFixture();
+  const repoB = join(f.root, "repo-b");
+  const subB = join(repoB, "src");
+  mkdirSync(subB, { recursive: true });
+  execFileSync("git", ["init", "-q", repoB]);
+  execFileSync("git", ["-C", repoB, "config", "user.name", "BitDesk Test"]);
+  execFileSync("git", [
+    "-C",
+    repoB,
+    "config",
+    "user.email",
+    "test@example.invalid",
+  ]);
+  writeFileSync(join(repoB, "README.md"), "# repo b\n");
+  execFileSync("git", ["-C", repoB, "add", "README.md"]);
+  execFileSync("git", ["-C", repoB, "commit", "-q", "-m", "init b"]);
+
+  const aExp = f.engine.registerAgent({ name: "exp", provider: "local" });
+  const sExp = f.engine.startSession({ agent: aExp.id, adapter: "cli" }).id;
+
+  const tAOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Task in Repo A",
+      "--goal",
+      "Feature A",
+      "--lane",
+      "feature",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const tA = /task=(T-[A-Za-z0-9]+)/.exec(tAOut)![1]!;
+  const tBOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      repoB,
+      "--title",
+      "Task in Repo B",
+      "--goal",
+      "Feature B",
+      "--lane",
+      "feature",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const tB = /task=(T-[A-Za-z0-9]+)/.exec(tBOut)![1]!;
+
+  const prevCwd = process.cwd();
+  try {
+    process.chdir(subB);
+    // Inbox auto-filters to repo B only.
+    const inboxB = await dispatchAsync(["explore", "inbox"], f.home);
+    expect(inboxB).toContain(tB);
+    expect(inboxB).not.toContain(tA);
+
+    // lead task list omits --project and still lists repo B only.
+    const listB = await dispatchAsync(["lead", "task", "list"], f.home);
+    expect(listB).toContain(tB);
+    expect(listB).not.toContain(tA);
+
+    // explore add omits <TASK> and lands on repo B's task automatically.
+    const addB = await dispatchAsync(
+      ["explore", "add", "--text", "Found entry in src/", "--session", sExp],
+      f.home,
+    );
+    expect(addB).toContain("OK draft=");
+    const draft = f.engine.store.db
+      .query<{ task_id: string }, []>("SELECT task_id FROM research_drafts")
+      .get();
+    expect(draft?.task_id).toBe(tB);
+
+    // lead task new + contract req/check add auto-detect project and auto-generate REQ-*/ACC-*/title/reqs.
+    const newOut = await dispatchAsync(
+      ["lead", "task", "new", "--title", "Auto keys", "--goal", "Zero IDs"],
+      f.home,
+    );
+    const tNew = /task=(T-[A-Za-z0-9]+)/.exec(newOut)![1]!;
+    await dispatchAsync(["lead", "contract", "start", tNew], f.home);
+    const r1 = await dispatchAsync(
+      ["lead", "contract", "req", "add", tNew, "--text", "First requirement"],
+      f.home,
+    );
+    expect(r1).toContain("key=REQ-1");
+    const c1 = await dispatchAsync(
+      ["lead", "contract", "check", "add", tNew, "--", "echo", "ok"],
+      f.home,
+    );
+    expect(c1).toContain("key=ACC-1");
+    const sealed = await dispatchAsync(["lead", "finish", tNew], f.home);
+    expect(sealed).toContain("stage=researching");
+  } finally {
+    process.chdir(prevCwd);
+  }
+});
+
+test("moving/renaming a registered repo folder auto-rebinds via .git/config marker", async () => {
+  const f = makeFixture();
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Movable task",
+      "--goal",
+      "Survive folder rename",
+      "--lane",
+      "feature",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+  const projectId = /project=(P-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  // Move/rename the repository directory.
+  const moved = join(f.root, "repo-renamed");
+  const movedSub = join(moved, "nested");
+  renameSync(f.repo, moved);
+  mkdirSync(movedSub, { recursive: true });
+
+  const prevCwd = process.cwd();
+  try {
+    process.chdir(movedSub);
+    // Zero manual commands: inbox & task list auto-rebind and find the same project/task!
+    const inbox = await dispatchAsync(["explore", "inbox"], f.home);
+    expect(inbox).toContain(taskId);
+    const list = await dispatchAsync(["lead", "task", "list"], f.home);
+    expect(list).toContain(taskId);
+    expect(f.engine.ensureProject({ path: moved }).id).toBe(projectId);
+    // Doctor now reports the moved repo as healthy!
+    const doc = await dispatchAsync(["doctor"], f.home);
+    expect(doc).toContain("repos=1/1");
+  } finally {
+    process.chdir(prevCwd);
+  }
 });

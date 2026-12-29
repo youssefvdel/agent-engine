@@ -22,7 +22,7 @@ import {
   type ScheduleWave,
   type UnmetDependency,
 } from "./dependencies.ts";
-import { Store, OPERATOR_SESSION, makeId, utc } from "./db.ts";
+import { Store, OPERATOR_SESSION, utc } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
 import {
   getTaskNextContext,
@@ -37,7 +37,8 @@ import {
   type ResearchSubmitResult,
   type TaskNextContext,
 } from "./feature_workflow.ts";
-import { checkedRepository } from "./git.ts";
+import { checkedRepository, writeProjectMarker } from "./git.ts";
+import { autoRebindProjectFromMarker } from "./role_queues.ts";
 import type {
   AcceptanceCheckRow,
   AgentRow,
@@ -255,7 +256,7 @@ export class Engine {
   } {
     const name = nonempty(input.name, "project name", 150);
     const repo = checkedRepository(input.path);
-    return this.store.write(() => {
+    const result = this.store.write(() => {
       const machine = this.store.machineId();
       const prior = this.store.db
         .query<{ project_id: string }, [string, string]>(
@@ -279,8 +280,8 @@ export class Engine {
           `Git repository already registered as ${priorGit.project_id}`,
           4,
         );
-      const projectId = makeId("P");
-      const bindingId = makeId("B");
+      const projectId = this.store.nextId("P", "projects");
+      const bindingId = this.store.nextId("B", "repository_bindings");
       const stamp = utc();
       this.store.db
         .query(
@@ -306,6 +307,8 @@ export class Engine {
       });
       return { project: this.project(projectId), binding: bindingId };
     });
+    writeProjectMarker(repo.path, result.project.id, this.store.machineId());
+    return result;
   }
 
   listProjects(max = 5): ProjectRow[] {
@@ -345,7 +348,7 @@ export class Engine {
     const model =
       input.model === undefined ? null : nonempty(input.model, "model", 150);
     return this.store.write(() => {
-      const agentId = makeId("A");
+      const agentId = this.store.nextId("A", "agents");
       const stamp = utc();
       this.store.db
         .query(
@@ -506,7 +509,7 @@ export class Engine {
           );
       }
       const stamp = utc();
-      const sessionId = makeId("S");
+      const sessionId = this.store.nextId("S", "sessions");
       this.store.db
         .query(
           "INSERT INTO sessions(id,agent_id,adapter,external_ref,status,created_at,last_seen_at) VALUES (?,?,?,?,'active',?,?)",
@@ -538,7 +541,7 @@ export class Engine {
     const taskLane: Lane =
       input.lane === undefined ? "feature" : lane(input.lane);
     return this.store.write(() => {
-      const taskId = makeId("T");
+      const taskId = this.store.nextId("T", "tasks");
       const stamp = utc();
       this.store.db
         .query(
@@ -844,7 +847,7 @@ export class Engine {
         )
         .get(task.id, targetRole);
       const nextEpoch = epochRow?.next_epoch ?? 1;
-      const assignmentId = makeId("AS");
+      const assignmentId = this.store.nextId("AS", "assignments");
       const stamp = utc();
       this.store.db
         .query(
@@ -948,6 +951,106 @@ export class Engine {
         leaseEpoch: item.lease_epoch,
       });
       return this.assignment(item.id);
+    });
+  }
+
+  /**
+   * Claims an offered role for this session, or atomically self-assigns the
+   * role when it is currently unassigned. Still enforces lease exclusivity,
+   * dependency gating, and one-live-role-per-session-per-task.
+   */
+  claimOrSelfAssign(input: {
+    task: string;
+    session: string;
+    role: string;
+  }): AssignmentRow {
+    const session = this.session(input.session);
+    const targetRole = role(input.role);
+    return this.store.write(() => {
+      const task = this.task(input.task);
+      ensure(
+        !TERMINAL_TASK_STAGES.has(task.stage),
+        "WRONG_STAGE",
+        "Task is terminal",
+        4,
+      );
+      assertDependenciesSatisfied(this.store, task.id, "claim role");
+      this.expireStaleAssignment(task.id, targetRole);
+      this.expireStaleForSession(task.id, session.id);
+      const item = this.liveAssignment(task.id, targetRole);
+      if (item) {
+        ensure(
+          item.session_id === session.id,
+          "ROLE_DENIED",
+          `Role ${targetRole} belongs to another session on task ${task.id}`,
+          6,
+        );
+        if (item.status === "active") {
+          this.touchSession(session.id);
+          return item;
+        }
+        const stamp = utc();
+        this.store.db
+          .query(
+            "UPDATE assignments SET status='active',lease_expires_at=?,updated_at=? WHERE id=?",
+          )
+          .run(expiresAfter(30), stamp, item.id);
+        this.store.db
+          .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
+          .run(stamp, task.id);
+        this.touchSession(session.id);
+        this.event(task.id, session.id, "assignment.claimed", {
+          assignmentId: item.id,
+          role: targetRole,
+          leaseEpoch: item.lease_epoch,
+        });
+        return this.assignment(item.id);
+      }
+      const otherRole = this.store.db
+        .query<AssignmentRow, [string, string, string]>(
+          "SELECT * FROM assignments WHERE task_id=? AND session_id=? AND role<>? AND status IN ('offered','active')",
+        )
+        .get(task.id, session.id, targetRole);
+      if (otherRole) {
+        throw new BitDeskError(
+          "ROLE_DENIED",
+          `Session already holds live role ${otherRole.role} on task ${task.id}; start a separate session`,
+          6,
+        );
+      }
+      const epochRow = this.store.db
+        .query<{ next_epoch: number }, [string, string]>(
+          "SELECT COALESCE(MAX(lease_epoch),0)+1 AS next_epoch FROM assignments WHERE task_id=? AND role=?",
+        )
+        .get(task.id, targetRole);
+      const nextEpoch = epochRow?.next_epoch ?? 1;
+      const assignmentId = this.store.nextId("AS", "assignments");
+      const stamp = utc();
+      this.store.db
+        .query(
+          "INSERT INTO assignments(id,task_id,session_id,role,status,lease_epoch,lease_expires_at,created_at,updated_at) VALUES (?,?,?,?,'active',?,?,?,?)",
+        )
+        .run(
+          assignmentId,
+          task.id,
+          session.id,
+          targetRole,
+          nextEpoch,
+          expiresAfter(30),
+          stamp,
+          stamp,
+        );
+      this.store.db
+        .query("UPDATE tasks SET version=version+1,updated_at=? WHERE id=?")
+        .run(stamp, task.id);
+      this.touchSession(session.id);
+      this.event(task.id, session.id, "assignment.claimed", {
+        assignmentId,
+        role: targetRole,
+        leaseEpoch: nextEpoch,
+        selfClaimed: true,
+      });
+      return this.assignment(assignmentId);
     });
   }
 
@@ -1572,6 +1675,8 @@ export class Engine {
         )
         .get(machine, repo.gitDir);
     if (prior) return this.project(prior.project_id);
+    const rebound = autoRebindProjectFromMarker(this.store, repo);
+    if (rebound) return this.project(rebound);
     const fallbackName = basename(repo.path) || "repo";
     return this.registerProject({
       path: repo.path,

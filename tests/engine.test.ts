@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { Store, digest, makeId, utc } from "../src/db.ts";
 import { Engine } from "../src/engine.ts";
 import { BitDeskError, classify, type ErrorCode } from "../src/errors.ts";
-import { dispatch, parseCliArgs } from "../src/cli.ts";
+import { dispatch, dispatchAsync, parseCliArgs } from "../src/cli.ts";
 import { INITIAL_SCHEMA, SCHEMA_VERSION } from "../src/migrations.ts";
 
 type Fixture = {
@@ -1299,22 +1299,19 @@ test("bk start, session ensure, and top-level bk next automate setup and discove
       ],
       home,
     );
-    dispatch(
-      [
-        "lead",
-        "task",
-        "claim",
-        taskId,
-        "--role",
-        "builder",
-        "--session",
-        sessionId,
-      ],
-      home,
-    );
+    const store = new Store({ home });
+    try {
+      new Engine(store).claim({
+        task: taskId,
+        session: sessionId,
+        role: "builder",
+      });
+    } finally {
+      store.close();
+    }
     const nextSingle = dispatch(["next", "--session", sessionId], home);
     expect(nextSingle).toContain(`TASK ${taskId} stage=building`);
-    expect(nextSingle).toContain("NEXT bk work submit");
+    expect(nextSingle).toContain("NEXT bk build finish");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1456,8 +1453,8 @@ test("git/gh-style status, universal show, log, and per-command help work cleanl
   });
 
   // Progressive help: top-level, topic, and <group> --help / -h
-  expect(dispatch(["help"], f.home)).toContain("usage: bk <lane|command>");
-  expect(dispatch(["help", "task"], f.home)).toContain("bk task <subcommand>");
+  expect(dispatch(["help"], f.home)).toContain("usage: bk <role|command>");
+  expect(dispatch(["help", "task"], f.home)).toContain("bk lead task <");
   expect(dispatch(["review", "--help"], f.home)).toContain(
     "bk review <command>",
   );
@@ -1486,7 +1483,7 @@ test("git/gh-style status, universal show, log, and per-command help work cleanl
   expect(logOut).toContain("assignment.claimed");
 });
 
-test("CLI auto-resolves omitted task ID and --if-version from single active session task", () => {
+test("CLI auto-resolves omitted task ID and --if-version from single active session task", async () => {
   const f = createFixture();
   const team = setupTeam(f);
   const startOut = dispatch(
@@ -1509,7 +1506,7 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
     ],
     f.home,
   );
-  const autoTaskId = /task=(T-[a-f0-9]+)/.exec(startOut)![1]!;
+  const autoTaskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
   f.engine.claim({
     task: autoTaskId,
     session: team.builderSession.id,
@@ -1517,34 +1514,32 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
   });
 
   // explicit stale --if-version still fails with VERSION_CONFLICT
-  errorCode(
-    () =>
-      dispatch(
-        [
-          "build",
-          "submit",
-          "--summary",
-          "Stale",
-          "--if-version",
-          "0",
-          "--session",
-          team.builderSession.id,
-          "--worktree",
-          f.repo,
-        ],
-        f.home,
-      ),
-    "VERSION_CONFLICT",
-  );
+  await expect(
+    dispatchAsync(
+      [
+        "build",
+        "finish",
+        "--summary",
+        "Stale",
+        "--if-version",
+        "0",
+        "--session",
+        team.builderSession.id,
+        "--worktree",
+        f.repo,
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
 
-  // builder omits both task ID and --if-version on work submit
+  // builder omits both task ID and --if-version on build finish
   writeFileSync(join(f.repo, "auto.txt"), "ok\n");
   execFileSync("git", ["-C", f.repo, "add", "auto.txt"]);
   execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "auto submit"]);
-  const workOut = dispatch(
+  const workOut = await dispatchAsync(
     [
       "build",
-      "submit",
+      "finish",
       "--summary",
       "Auto task and version",
       "--session",
@@ -1555,7 +1550,7 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
     f.home,
   );
   expect(workOut).toContain("stage=verifying");
-  const workId = /work=(W-[a-f0-9]+)/.exec(workOut)![1]!;
+  const workId = /work=(W-[A-Za-z0-9]+)/.exec(workOut)![1]!;
 
   // check list auto-picks task from --session
   const chkList = dispatch(
@@ -1573,13 +1568,11 @@ test("CLI auto-resolves omitted task ID and --if-version from single active sess
     agent: idleAgent.id,
     adapter: "cli",
   });
-  errorCode(
-    () =>
-      dispatch(
-        ["build", "submit", "--summary", "Nope", "--session", idleSession.id],
-        f.home,
-      ),
-    "USAGE",
-  );
+  await expect(
+    dispatchAsync(
+      ["build", "finish", "--summary", "Nope", "--session", idleSession.id],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "USAGE" });
   expect(workId).toStartWith("W-");
 });

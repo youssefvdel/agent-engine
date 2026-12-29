@@ -1024,13 +1024,13 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
     f.home,
   );
   expect(nextBuild.split("\n").length).toBeLessThanOrEqual(4);
-  expect(nextBuild).toContain("work submit");
+  expect(nextBuild).toContain("bk build finish");
 
-  // work submit via CLI with --key
-  const workOut = dispatch(
+  // build finish via CLI with --key (submit + run checks in 1 call)
+  const workOut = await dispatchAsync(
     [
       "build",
-      "submit",
+      "finish",
       s.task.id,
       "--summary",
       "Implemented patch",
@@ -1044,40 +1044,18 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
     f.home,
   );
   expect(workOut.split("\n")[0]).toContain("OK work=");
-  expect(workOut).toContain("stage=verifying");
+  expect(workOut).toContain("passed=1 failed=0 stage=work_review");
   const workId = workOut.match(/work=([^ ]+)/)![1]!;
 
-  // check list + task next in verifying
+  // check list
   const listOut = dispatch(["build", "check", "list", s.task.id], f.home);
-  expect(listOut).toContain("CHECK ACC-1 mandatory=1 status=queued");
-  const nextVerify = dispatch(
-    ["next", s.task.id, "--session", s.builderSession.id],
-    f.home,
-  );
-  expect(nextVerify.split("\n").length).toBeLessThanOrEqual(4);
-  expect(nextVerify).toContain("check run");
+  expect(listOut).toContain("CHECK ACC-1 mandatory=1 status=passed");
 
-  // check run --all via dispatchAsync
-  const runOut = await dispatchAsync(
+  // Replay build finish AFTER task moved to work_review!
+  const replayWorkOut = await dispatchAsync(
     [
       "build",
-      "check",
-      "run",
-      s.task.id,
-      "--all",
-      "--session",
-      s.builderSession.id,
-    ],
-    f.home,
-  );
-  expect(runOut.split("\n")[0]).toContain("OK checks=");
-  expect(runOut).toContain("passed=1 failed=0 stage=work_review");
-
-  // Replay work submit AFTER task moved to work_review!
-  const replayWorkOut = dispatch(
-    [
-      "build",
-      "submit",
+      "finish",
       s.task.id,
       "--summary",
       "Implemented patch",
@@ -1106,10 +1084,9 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
   expect(reviewShowOut).toContain("checks=1/1");
 
   // minor finding allowed on approval
-  const findingOut = dispatch(
+  const findingOut = await dispatchAsync(
     [
       "review",
-      "finding",
       "add",
       workId,
       "--severity",
@@ -1124,11 +1101,12 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
   expect(findingOut).toStartWith("OK finding=RF-");
 
   const currentVer = f.engine.task(s.task.id).version;
-  const approveOut = dispatch(
+  const approveOut = await dispatchAsync(
     [
       "review",
-      "approve",
+      "finish",
       workId,
+      "--approve",
       "--note",
       "Verified and approved",
       "--if-version",
@@ -1144,11 +1122,10 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
   expect(approveOut).toContain("stage=verified");
 
   const deliverVer = f.engine.task(s.task.id).version;
-  const deliverOut = dispatch(
+  const deliverOut = await dispatchAsync(
     [
       "lead",
-      "task",
-      "deliver",
+      "finish",
       s.task.id,
       "--kind",
       "handoff",

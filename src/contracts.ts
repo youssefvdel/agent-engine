@@ -1,5 +1,6 @@
-import { OPERATOR_SESSION, digest, makeId, utc, type Store } from "./db.ts";
+import { OPERATOR_SESSION, digest, utc, type Store } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
+import { queueRoleHandoffNotice } from "./role_queues.ts";
 import type {
   AcceptanceCheckRow,
   ContractDraftCheckRow,
@@ -158,7 +159,7 @@ export function startContractDraft(
       `Task ${task.id} already has an editing contract draft`,
       4,
     );
-    const draftId = makeId("CD");
+    const draftId = store.nextId("CD", "contract_drafts");
     const stamp = utc();
     store.db
       .query(
@@ -596,7 +597,7 @@ export function sealContract(
       )
       .get(task.id);
     const revision = revRow?.next_rev ?? 1;
-    const contractId = makeId("C");
+    const contractId = store.nextId("C", "contracts");
     const stamp = utc();
     const contractDigest = digest(
       JSON.stringify({
@@ -636,7 +637,7 @@ export function sealContract(
 
     const reqIds = new Map<string, string>();
     for (const r of reqs) {
-      const rid = makeId("R");
+      const rid = store.nextId("R", "requirements");
       reqIds.set(r.req_key, rid);
       store.db
         .query(
@@ -645,7 +646,7 @@ export function sealContract(
         .run(rid, contractId, r.req_key, r.title, r.detail, r.mandatory);
     }
     for (const c of parsedChecks) {
-      const cid = makeId("CK");
+      const cid = store.nextId("CK", "acceptance_checks");
       store.db
         .query(
           "INSERT INTO acceptance_checks(id,contract_id,check_key,title,argv_json,cwd_rel,timeout_sec,mandatory,definition_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -711,6 +712,16 @@ export function sealContract(
         "UPDATE tasks SET current_contract_id=?,current_plan_id=NULL,current_work_id=NULL,stage=?,version=version+1,updated_at=? WHERE id=?",
       )
       .run(contractId, nextStage, stamp, task.id);
+    queueRoleHandoffNotice(store, {
+      taskId: task.id,
+      fromSessionId: session.id,
+      nextStage,
+      body:
+        revision >= 2
+          ? `Contract revised (${contractId} rev=${revision}); task restarted at ${nextStage}.`
+          : `Contract sealed (${contractId}); ready for ${nextStage}.`,
+      now: stamp,
+    });
     touchSession(store, session.id, stamp);
     appendEvent(
       store,

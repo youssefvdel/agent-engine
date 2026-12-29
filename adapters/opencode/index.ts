@@ -598,7 +598,7 @@ export function buildToolDefinitions(
         if (!session.ok) return { content: session.error };
         const argv = [
           "build",
-          "submit",
+          "finish",
           task.value,
           "--summary",
           summary.value,
