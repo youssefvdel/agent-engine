@@ -7,6 +7,7 @@ import {
 import {
   addContractCheck as addContractCheckOp,
   addContractRequirement as addContractRequirementOp,
+  contractShowById as contractShowByIdOp,
   contractSummary as contractSummaryOp,
   editContractCheck as editContractCheckOp,
   editContractRequirement as editContractRequirementOp,
@@ -67,6 +68,7 @@ import type {
   SnapshotRow,
   TaskRow,
 } from "./model.ts";
+import { resolveObjectSha } from "./objects.ts";
 import {
   checkList,
   checkShow,
@@ -673,6 +675,14 @@ export class Engine {
 
   contractSummary(taskId: string) {
     return contractSummaryOp(this.store, taskId);
+  }
+
+  contractShowById(id: string) {
+    return contractShowByIdOp(this.store, id);
+  }
+
+  resolveObjectSha(prefixOrFull: string): string {
+    return resolveObjectSha(this.store, prefixOrFull);
   }
 
   listTasks(projectId: string, max = 5): TaskRow[] {

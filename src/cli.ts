@@ -20,7 +20,11 @@ import {
   rewriteRoleArgs,
   roleHelp,
 } from "./cli_roles.ts";
-import { dispatchWorkflowGroup, formatTaskNext } from "./cli_workflow.ts";
+import {
+  dispatchWorkflowGroup,
+  formatContractDetails,
+  formatTaskNext,
+} from "./cli_workflow.ts";
 import { Store, homePath } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { BitDeskError, classify } from "./errors.ts";
@@ -445,8 +449,34 @@ function dispatchCore(
     }
 
     if (group === "show") {
-      verifyFlags(p, ["session", "step", "lines", "offset"], 2);
+      verifyFlags(
+        p,
+        ["session", "step", "lines", "offset", "stdout", "stderr"],
+        2,
+      );
       const targetId = p.words[1]!;
+      const formatObjectExcerpt = (sha256: string): string => {
+        const maxLines = p.flags.has("lines")
+          ? nonnegativeInteger(
+              getFlag(p.flags, "lines"),
+              "lines",
+              MAX_EXCERPT_LINES,
+            )
+          : 40;
+        const offset = p.flags.has("offset")
+          ? nonnegativeInteger(
+              getFlag(p.flags, "offset"),
+              "offset",
+              Number.MAX_SAFE_INTEGER,
+            )
+          : 0;
+        const res = engine.evidenceShow(sha256, maxLines, offset);
+        const offsetPart = offset > 0 ? ` offset=${offset}` : "";
+        const header = `OBJECT ${res.row.sha256.slice(0, 12)} bytes=${res.row.byte_size}${offsetPart} truncated=${res.truncated ? 1 : 0}`;
+        return res.excerpt.length > 0
+          ? `${header}\n${sanitizeMultiline(res.excerpt)}`
+          : header;
+      };
       if (targetId.startsWith("T-")) {
         const r = engine.task(targetId);
         const recent = engine.timelinePage(targetId, 5).items;
@@ -562,12 +592,31 @@ function dispatchCore(
         }
         return lines.join("\n");
       }
+      if (targetId.startsWith("C-") || targetId.startsWith("CD-")) {
+        return formatContractDetails(engine.contractShowById(targetId));
+      }
       if (targetId.startsWith("CR-")) {
+        const wantStdout = p.bools.has("stdout");
+        const wantStderr = p.bools.has("stderr");
+        usage(
+          !(wantStdout && wantStderr),
+          "Pass either --stdout or --stderr, not both",
+        );
         const { run, check } = engine.checkShow(targetId);
+        if (wantStdout) {
+          return run.stdout_sha256
+            ? formatObjectExcerpt(run.stdout_sha256)
+            : "EMPTY stdout";
+        }
+        if (wantStderr) {
+          return run.stderr_sha256
+            ? formatObjectExcerpt(run.stderr_sha256)
+            : "EMPTY stderr";
+        }
         return [
           `CHECK_RUN ${run.id} key=${check.check_key} status=${run.status} attempt=${run.attempt} exit=${run.exit_code ?? "-"} duration_ms=${run.duration_ms ?? "-"}`,
           `TASK ${run.task_id} work=${run.work_artifact_id} snapshot=${run.snapshot_id} error=${run.error_code ?? "-"}`,
-          `OBJECTS stdout=${run.stdout_sha256 ? run.stdout_sha256.slice(0, 12) : "-"} stderr=${run.stderr_sha256 ? run.stderr_sha256.slice(0, 12) : "-"}`,
+          `OBJECTS stdout=${run.stdout_sha256 ?? "-"} stderr=${run.stderr_sha256 ?? "-"}`,
           `SUMMARY ${preview(run.summary ?? "-", 140)}`,
         ].join("\n");
       }
@@ -575,27 +624,9 @@ function dispatchCore(
         const r = engine.message(callerSession(p.flags), targetId);
         return `MSG M-${r.id} from=${r.sender_session_id} task=${r.task_id ?? "-"}\nTEXT ${sanitizeMultiline(r.body)}`;
       }
-      if (/^[0-9a-f]{64}$/.test(targetId)) {
-        const maxLines = p.flags.has("lines")
-          ? nonnegativeInteger(
-              getFlag(p.flags, "lines"),
-              "lines",
-              MAX_EXCERPT_LINES,
-            )
-          : 40;
-        const offset = p.flags.has("offset")
-          ? nonnegativeInteger(
-              getFlag(p.flags, "offset"),
-              "offset",
-              Number.MAX_SAFE_INTEGER,
-            )
-          : 0;
-        const res = engine.evidenceShow(targetId, maxLines, offset);
-        const offsetPart = offset > 0 ? ` offset=${offset}` : "";
-        const header = `OBJECT ${res.row.sha256.slice(0, 12)} bytes=${res.row.byte_size}${offsetPart} truncated=${res.truncated ? 1 : 0}`;
-        return res.excerpt.length > 0
-          ? `${header}\n${sanitizeMultiline(res.excerpt)}`
-          : header;
+      if (/^[0-9a-f]{7,64}$/.test(targetId)) {
+        const sha = engine.resolveObjectSha(targetId);
+        return formatObjectExcerpt(sha);
       }
       throw new BitDeskError(
         "INVALID_INPUT",

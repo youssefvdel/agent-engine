@@ -1501,3 +1501,135 @@ test("check capture appends explicit truncation marker past 8MiB", async () => {
   const obj = f.engine.evidenceShow(sha, 10, 0, 9 * 1024 * 1024);
   expect(obj.excerpt).toContain("[output truncated at 8MiB]");
 });
+
+test("bk show C-*/CD-*, contract show --full, CR-* full sha/--stdout/--stderr, and sha prefix", async () => {
+  const f = makeFixture();
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const projectId = f.engine.ensureProject({ path: f.repo }).id;
+
+  const newOut = await dispatchAsync(
+    [
+      "lead",
+      "task",
+      "new",
+      "--project",
+      projectId,
+      "--title",
+      "Contract show test",
+      "--goal",
+      "Expose full contract & CR logs",
+      "--lane",
+      "patch",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(newOut)![1]!;
+  const startDraft = await dispatchAsync(
+    ["lead", "contract", "start", taskId],
+    f.home,
+  );
+  const draftId = /draft=(CD-[A-Za-z0-9]+)/.exec(startDraft)![1]!;
+  await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "req",
+      "add",
+      taskId,
+      "--title",
+      "Preserve error detail",
+      "--text",
+      "Return full stderr context when validation fails",
+    ],
+    f.home,
+  );
+  await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "check",
+      "add",
+      taskId,
+      "--reqs",
+      "REQ-1",
+      "--timeout",
+      "120",
+      "--",
+      "sh",
+      "-c",
+      "printf 'line1\\nline2\\nline3\\nline4\\n'",
+    ],
+    f.home,
+  );
+
+  // Draft contract printable via bk show CD-* and bk lead contract show --full
+  const showCd = await dispatchAsync(["show", draftId], f.home);
+  expect(showCd).toContain(`DRAFT ${draftId}`);
+  expect(showCd).toContain("REQ REQ-1 [mandatory] Preserve error detail");
+  expect(showCd).toContain("Return full stderr context when validation fails");
+  expect(showCd).toContain(
+    "CHECK ACC-1 [mandatory] timeout=120s cwd=. reqs=REQ-1",
+  );
+  expect(showCd).toContain('argv=["sh","-c","printf');
+
+  const sealedOut = await dispatchAsync(["lead", "finish", taskId], f.home);
+  const contractId = /contract=(C-[A-Za-z0-9]+)/.exec(sealedOut)![1]!;
+
+  // Sealed contract printable via bk show C-* and contract show --full
+  const showC = await dispatchAsync(["show", contractId], f.home);
+  expect(showC).toContain(`CONTRACT ${contractId}`);
+  expect(showC).toContain("REQ REQ-1 [mandatory] Preserve error detail");
+  expect(showC).toContain(
+    "CHECK ACC-1 [mandatory] timeout=120s cwd=. reqs=REQ-1",
+  );
+  const fullContract = await dispatchAsync(
+    ["lead", "contract", "show", taskId, "--full"],
+    f.home,
+  );
+  expect(fullContract).toBe(showC);
+
+  // Default contract show stays compact (3 lines)
+  const compactContract = await dispatchAsync(
+    ["lead", "contract", "show", taskId],
+    f.home,
+  );
+  expect(compactContract.split("\n").length).toBe(3);
+
+  // Build finish produces CR-* with full 64-hex stdout sha
+  await dispatchAsync(
+    ["build", "finish", taskId, "--summary", "done", "--session", sBuild],
+    f.home,
+  );
+  const crId = f.engine.checkList({ task: taskId })[0]!.latestRun!.id;
+  const fullSha = f.engine.checkList({ task: taskId })[0]!.latestRun!
+    .stdout_sha256!;
+  expect(fullSha.length).toBe(64);
+
+  const showCr = await dispatchAsync(["show", crId], f.home);
+  expect(showCr).toContain(`stdout=${fullSha}`);
+
+  // Prefix lookup works (>=7 hex chars)
+  const showPrefix = await dispatchAsync(
+    ["show", fullSha.slice(0, 12)],
+    f.home,
+  );
+  expect(showPrefix).toContain("line1");
+  expect(showPrefix).toContain("line4");
+
+  // Direct --stdout (with paging) and --stderr on CR-*
+  const crStdout = await dispatchAsync(
+    ["show", crId, "--stdout", "--lines", "2", "--offset", "1"],
+    f.home,
+  );
+  expect(crStdout).toContain("line2");
+  expect(crStdout).toContain("line3");
+  expect(crStdout).not.toContain("line1");
+  expect(crStdout).not.toContain("line4");
+  expect(await dispatchAsync(["show", crId, "--stderr"], f.home)).toBe(
+    "EMPTY stderr",
+  );
+  await expect(
+    dispatchAsync(["show", crId, "--stdout", "--stderr"], f.home),
+  ).rejects.toMatchObject({ code: "USAGE" });
+});

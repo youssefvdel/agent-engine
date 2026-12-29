@@ -739,23 +739,57 @@ export function sealContract(
   });
 }
 
-export function contractSummary(
-  store: Store,
-  taskId: string,
-):
+export type ContractDetails =
   | {
       mode: "sealed";
       contract: ContractRow;
       reqs: RequirementRow[];
       checks: AcceptanceCheckRow[];
+      checkReqKeys: Record<string, string[]>;
     }
   | {
       mode: "draft";
       draft: ContractDraftRow;
       reqs: ContractDraftReqRow[];
       checks: ContractDraftCheckRow[];
-    }
-  | { mode: "none" } {
+    };
+
+function loadSealedContractDetails(
+  store: Store,
+  contract: ContractRow,
+): Extract<ContractDetails, { mode: "sealed" }> {
+  const reqs = store.db
+    .query<RequirementRow, [string]>(
+      "SELECT * FROM requirements WHERE contract_id=? ORDER BY req_key",
+    )
+    .all(contract.id);
+  const checks = store.db
+    .query<AcceptanceCheckRow, [string]>(
+      "SELECT * FROM acceptance_checks WHERE contract_id=? ORDER BY check_key",
+    )
+    .all(contract.id);
+  const reqKeyById = new Map(reqs.map((r) => [r.id, r.req_key]));
+  const checkKeyById = new Map(checks.map((c) => [c.id, c.check_key]));
+  const checkReqKeys: Record<string, string[]> = {};
+  const links = store.db
+    .query<{ check_id: string; requirement_id: string }, [string]>(
+      "SELECT check_id, requirement_id FROM check_requirements WHERE contract_id=?",
+    )
+    .all(contract.id);
+  for (const link of links) {
+    const ck = checkKeyById.get(link.check_id);
+    const rk = reqKeyById.get(link.requirement_id);
+    if (!ck || !rk) continue;
+    (checkReqKeys[ck] ??= []).push(rk);
+  }
+  for (const keys of Object.values(checkReqKeys)) keys.sort();
+  return { mode: "sealed", contract, reqs, checks, checkReqKeys };
+}
+
+export function contractSummary(
+  store: Store,
+  taskId: string,
+): ContractDetails | { mode: "none" } {
   const task = getTaskChecked(store, taskId);
   const draft = activeContractDraft(store, task.id);
   if (draft) {
@@ -775,21 +809,37 @@ export function contractSummary(
     const contract = store.db
       .query<ContractRow, [string]>("SELECT * FROM contracts WHERE id=?")
       .get(task.current_contract_id);
-    if (contract) {
-      const reqs = store.db
-        .query<RequirementRow, [string]>(
-          "SELECT * FROM requirements WHERE contract_id=? ORDER BY req_key",
-        )
-        .all(contract.id);
-      const checks = store.db
-        .query<AcceptanceCheckRow, [string]>(
-          "SELECT * FROM acceptance_checks WHERE contract_id=? ORDER BY check_key",
-        )
-        .all(contract.id);
-      return { mode: "sealed", contract, reqs, checks };
-    }
+    if (contract) return loadSealedContractDetails(store, contract);
   }
   return { mode: "none" };
+}
+
+export function contractShowById(store: Store, id: string): ContractDetails {
+  const cleanId = identifier(id, "contract id");
+  if (cleanId.startsWith("CD-")) {
+    const draft = store.db
+      .query<ContractDraftRow, [string]>(
+        "SELECT * FROM contract_drafts WHERE id=?",
+      )
+      .get(cleanId);
+    ensure(draft, "NOT_FOUND", `Contract draft ${cleanId} not found`, 3);
+    const reqs = store.db
+      .query<ContractDraftReqRow, [string]>(
+        "SELECT * FROM contract_draft_reqs WHERE draft_id=? ORDER BY req_key",
+      )
+      .all(draft.id);
+    const checks = store.db
+      .query<ContractDraftCheckRow, [string]>(
+        "SELECT * FROM contract_draft_checks WHERE draft_id=? ORDER BY check_key",
+      )
+      .all(draft.id);
+    return { mode: "draft", draft, reqs, checks };
+  }
+  const contract = store.db
+    .query<ContractRow, [string]>("SELECT * FROM contracts WHERE id=?")
+    .get(cleanId);
+  ensure(contract, "NOT_FOUND", `Contract ${cleanId} not found`, 3);
+  return loadSealedContractDetails(store, contract);
 }
 
 export function editContractRequirement(

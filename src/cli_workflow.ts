@@ -7,10 +7,12 @@ import {
   resolveContractDraftVersion,
   resolveTask,
   resolveTaskVersion,
+  sanitizeMultiline,
   usage,
   verifyFlags,
   type Parsed,
 } from "./cli_parser.ts";
+import type { ContractDetails } from "./contracts.ts";
 import type { Engine } from "./engine.ts";
 import { BitDeskError } from "./errors.ts";
 import type { TaskRow } from "./model.ts";
@@ -148,6 +150,57 @@ export function formatTaskNext(
   return `${head}\nCONTRACT ${caller.task.current_contract_id ?? "-"}\nWAIT stage ${caller.task.stage} workflow`;
 }
 
+export function formatContractDetails(s: ContractDetails): string {
+  const lines: string[] = [];
+  if (s.mode === "draft") {
+    lines.push(
+      `DRAFT ${s.draft.id} version=${s.draft.version} status=${s.draft.status} task=${s.draft.task_id}`,
+    );
+  } else {
+    lines.push(
+      `CONTRACT ${s.contract.id} rev=${s.contract.revision} task=${s.contract.task_id} digest=${s.contract.digest.slice(0, 12)}`,
+    );
+  }
+  lines.push(`REQS ${s.reqs.length}`);
+  for (const r of s.reqs) {
+    const kind = r.mandatory === 1 ? "mandatory" : "optional";
+    lines.push(`REQ ${r.req_key} [${kind}] ${sanitizeMultiline(r.title)}`);
+    if (r.detail.trim().length > 0 && r.detail.trim() !== r.title.trim()) {
+      lines.push(`  ${sanitizeMultiline(r.detail)}`);
+    }
+  }
+  lines.push(`CHECKS ${s.checks.length}`);
+  if (s.mode === "draft") {
+    for (const c of s.checks) {
+      const kind = c.mandatory === 1 ? "mandatory" : "optional";
+      const timeout = c.timeout_sec === 0 ? "unlimited" : `${c.timeout_sec}s`;
+      let reqs = "-";
+      try {
+        const parsed = JSON.parse(c.req_keys_json) as unknown;
+        if (Array.isArray(parsed)) {
+          const list = parsed.filter((x): x is string => typeof x === "string");
+          if (list.length > 0) reqs = list.join(",");
+        }
+      } catch {
+        // Leave default "-".
+      }
+      lines.push(
+        `CHECK ${c.check_key} [${kind}] timeout=${timeout} cwd=${c.cwd_rel} reqs=${reqs} argv=${c.argv_json}`,
+      );
+    }
+  } else {
+    for (const c of s.checks) {
+      const kind = c.mandatory === 1 ? "mandatory" : "optional";
+      const timeout = c.timeout_sec === 0 ? "unlimited" : `${c.timeout_sec}s`;
+      const reqs = s.checkReqKeys[c.check_key]?.join(",") || "-";
+      lines.push(
+        `CHECK ${c.check_key} [${kind}] timeout=${timeout} cwd=${c.cwd_rel} reqs=${reqs} argv=${c.argv_json}`,
+      );
+    }
+  }
+  return lines.join("\n");
+}
+
 function handleContract(
   action: string | undefined,
   p: Parsed,
@@ -187,9 +240,10 @@ function handleContract(
     return `OK draft=${r.id} version=${r.version} status=${r.status}`;
   }
   if (action === "show") {
-    verifyFlags(p, ["task", "session"], [2, 3]);
+    verifyFlags(p, ["task", "session", "full"], [2, 3]);
     const s = engine.contractSummary(resolveTask(engine, p.words, p.flags));
     if (s.mode === "none") return "EMPTY contract";
+    if (p.bools.has("full")) return formatContractDetails(s);
     if (s.mode === "draft") {
       const rk = s.reqs.map((r) => r.req_key).join(",") || "-";
       const ck = s.checks.map((c) => c.check_key).join(",") || "-";

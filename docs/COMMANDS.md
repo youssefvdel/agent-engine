@@ -15,7 +15,7 @@
 
 ## Shared Core
 
-`status` · `next` · `show <ID>` *(`T-`, `P-`, `RS-`, `RD-`, `PL-`, `W-`, `CR-`, `M-`, `sha256` with `--lines` up to 5000 & `--offset`)* · `log` · `inbox [ack]` · `message send` *(`--to` auto-routes)* · `agent (register\|list)` · `session (start\|status\|close)` · `web` · ops (`init`, `migrate`, `doctor`, `backup`, `restore`, `help`, `version`)
+`status` · `next` · `show <ID>` *(`T-`, `P-`, `C-`, `CD-`, `RS-`, `RD-`, `PL-`, `W-`, `CR- [--stdout|--stderr]`, `M-`, `sha/prefix` with `--lines` up to 5000 & `--offset`)* · `log` · `inbox [ack]` · `message send` *(`--to` auto-routes)* · `agent (register\|list)` · `session (start\|status\|close)` · `web` · ops (`init`, `migrate`, `doctor`, `backup`, `restore`, `help`, `version`)
 
 ## Automatic Behavior (zero extra LLM steps)
 

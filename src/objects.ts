@@ -189,6 +189,30 @@ export function verifyObjectFile(homeDir: string, row: ObjectRow): Buffer {
 
 export const MAX_EXCERPT_LINES = 5000;
 
+export function resolveObjectSha(store: Store, prefixOrFull: string): string {
+  const clean = prefixOrFull.trim();
+  if (/^[0-9a-f]{64}$/.test(clean)) return clean;
+  ensure(
+    /^[0-9a-f]{7,63}$/.test(clean),
+    "INVALID_INPUT",
+    `Invalid object SHA or prefix: ${clean}`,
+    2,
+  );
+  const matches = store.db
+    .query<{ sha256: string }, [string]>(
+      "SELECT sha256 FROM objects WHERE sha256 LIKE ? LIMIT 2",
+    )
+    .all(`${clean}%`);
+  ensure(matches.length > 0, "NOT_FOUND", `Object ${clean} not found`, 3);
+  ensure(
+    matches.length === 1,
+    "INVALID_INPUT",
+    `Ambiguous object SHA prefix ${clean}; pass more hex characters`,
+    2,
+  );
+  return matches[0]!.sha256;
+}
+
 export function readObjectExcerpt(
   store: Store,
   sha256: string,

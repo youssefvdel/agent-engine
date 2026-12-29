@@ -11,7 +11,7 @@ Roles (every role uses: inbox · add · edit · finish):
 Core:
   next [TASK]    Show your single next action
   status         Show session, active task & unread count
-  show <ID>      Inspect any ID (T-*, P-*, RS-*, RD-*, PL-*, W-*, CR-*, M-*, sha256)
+  show <ID>      Inspect any ID (T-*, P-*, C-*, CD-*, RS-*, RD-*, PL-*, W-*, CR-*, M-*, sha)
   log [TASK]     Show task event history
   inbox [ack]    Read or acknowledge messages
   message send   Message next role (--to optional)
@@ -32,8 +32,8 @@ const TOPICS: Record<string, string> = {
   next: `bk next [TASK] --session ID [--role ROLE]
   Show the exact next command for your role.`,
 
-  show: `bk show <ID> [--session ID] [--step KEY] [--lines N] [--offset N]
-  Inspect T-* (task), P-* (project), RS-*/RD-* (research), PL-* (plan), W-* (work), CR-* (check), M-* (msg), or sha256 (--lines up to 5000, --offset skips N lines).`,
+  show: `bk show <ID> [--session ID] [--step KEY] [--lines N] [--offset N] [--stdout|--stderr]
+  Inspect T-* (task), P-* (project), C-*/CD-* (contract), RS-*/RD-* (research), PL-* (plan), W-* (work), CR-* (check, --stdout/--stderr), M-* (msg), or object sha/prefix (>=7 hex).`,
 
   log: `bk log [TASK] [--session ID] [--limit N] [--cursor C]
   Show recent events for a task.`,
@@ -49,7 +49,7 @@ const TOPICS: Record<string, string> = {
   start ID [--revise --if-version N] [--waive-research REASON]
   req (add|remove) ID --key K [--title T --text D|--text-file F] [--optional]
   check (add|edit|remove) ID --key K [--title T --reqs K1,K2 --cwd REL --timeout SEC] -- ARGV...  (default timeout: 0 = unlimited, no cap)
-  show ID  (use 'bk lead finish' to seal)`,
+  show ID [--full]  (use 'bk lead finish' to seal; or 'bk show C-*' for full details)`,
 
   inbox: `bk inbox [--session ID] [--limit N] [--cursor C]
   bk inbox ack MESSAGE --session ID`,
