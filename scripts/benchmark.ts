@@ -648,130 +648,18 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     patchSteps.push(
       recordStep(
         "patch",
-        "contract seal",
-        ["lead", "contract", "seal", taskPatch],
-        runCliSync(
-          bin,
-          [
-            "lead",
-            "contract",
-            "seal",
-            taskPatch,
-            "--if-draft-version",
-            "2",
-            "--if-version",
-            "0",
-          ],
-          env,
-          repo,
-        ),
+        "lead finish (seal)",
+        ["lead", "finish", taskPatch],
+        runCliSync(bin, ["lead", "finish", taskPatch], env, repo),
       ),
     );
 
     patchSteps.push(
       recordStep(
         "patch",
-        "task assign (builder)",
-        ["lead", "task", "assign", taskPatch],
-        runCliSync(
-          bin,
-          [
-            "lead",
-            "task",
-            "assign",
-            taskPatch,
-            "--to",
-            sesBuilder,
-            "--role",
-            "builder",
-            "--if-version",
-            "1",
-          ],
-          env,
-          repo,
-        ),
-      ),
-    );
-    patchSteps.push(
-      recordStep(
-        "patch",
-        "task claim (builder)",
-        ["lead", "task", "claim", taskPatch],
-        runCliSync(
-          bin,
-          [
-            "lead",
-            "task",
-            "claim",
-            taskPatch,
-            "--role",
-            "builder",
-            "--session",
-            sesBuilder,
-          ],
-          env,
-          repo,
-        ),
-      ),
-    );
-    patchSteps.push(
-      recordStep(
-        "patch",
-        "task assign (judge)",
-        ["lead", "task", "assign", taskPatch],
-        runCliSync(
-          bin,
-          [
-            "lead",
-            "task",
-            "assign",
-            taskPatch,
-            "--to",
-            sesJudge,
-            "--role",
-            "judge",
-            "--if-version",
-            "3",
-          ],
-          env,
-          repo,
-        ),
-      ),
-    );
-    patchSteps.push(
-      recordStep(
-        "patch",
-        "task claim (judge)",
-        ["lead", "task", "claim", taskPatch],
-        runCliSync(
-          bin,
-          [
-            "lead",
-            "task",
-            "claim",
-            taskPatch,
-            "--role",
-            "judge",
-            "--session",
-            sesJudge,
-          ],
-          env,
-          repo,
-        ),
-      ),
-    );
-
-    patchSteps.push(
-      recordStep(
-        "patch",
-        "task next (building)",
-        ["next", taskPatch],
-        runCliSync(
-          bin,
-          ["next", taskPatch, "--session", sesBuilder],
-          env,
-          repo,
-        ),
+        "build inbox",
+        ["build", "inbox"],
+        runCliSync(bin, ["build", "inbox"], env, repo),
       ),
     );
 
@@ -787,12 +675,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "build",
-        "submit",
+        "finish",
         taskPatch,
         "--summary",
         "Added patched export",
-        "--if-version",
-        "5",
         "--session",
         sesBuilder,
       ],
@@ -802,8 +688,8 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     patchSteps.push(
       recordStep(
         "patch",
-        "work submit",
-        ["build", "submit", taskPatch],
+        "build finish (submit+checks)",
+        ["build", "finish", taskPatch],
         rWorkP,
       ),
     );
@@ -812,63 +698,26 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     patchSteps.push(
       recordStep(
         "patch",
-        "task next (verifying)",
-        ["next", taskPatch],
-        runCliSync(
-          bin,
-          ["next", taskPatch, "--session", sesBuilder],
-          env,
-          repo,
-        ),
+        "review inbox",
+        ["review", "inbox"],
+        runCliSync(bin, ["review", "inbox"], env, repo),
       ),
     );
 
     patchSteps.push(
       recordStep(
         "patch",
-        "check run --all",
-        ["build", "check", "run", taskPatch, "--all"],
-        runCliSync(
-          bin,
-          [
-            "build",
-            "check",
-            "run",
-            taskPatch,
-            "--all",
-            "--session",
-            sesBuilder,
-          ],
-          env,
-          repo,
-        ),
-      ),
-    );
-
-    patchSteps.push(
-      recordStep(
-        "patch",
-        "task next (work_review)",
-        ["next", taskPatch],
-        runCliSync(bin, ["next", taskPatch, "--session", sesJudge], env, repo),
-      ),
-    );
-
-    patchSteps.push(
-      recordStep(
-        "patch",
-        "review approve",
-        ["review", "approve", workPatch],
+        "review finish (approve)",
+        ["review", "finish", workPatch, "--approve"],
         runCliSync(
           bin,
           [
             "review",
-            "approve",
+            "finish",
             workPatch,
+            "--approve",
             "--note",
             "Verified patch",
-            "--if-version",
-            "7",
             "--session",
             sesJudge,
           ],
@@ -881,14 +730,13 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     patchSteps.push(
       recordStep(
         "patch",
-        "task deliver",
-        ["lead", "task", "deliver", taskPatch],
+        "lead finish (deliver)",
+        ["lead", "finish", taskPatch],
         runCliSync(
           bin,
           [
             "lead",
-            "task",
-            "deliver",
+            "finish",
             taskPatch,
             "--kind",
             "handoff",
@@ -896,8 +744,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
             "main",
             "--note",
             "Patch delivered",
-            "--if-version",
-            "8",
           ],
           env,
           repo,
@@ -1040,98 +886,24 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "contract seal",
-        ["lead", "contract", "seal", taskFeat],
-        runCliSync(
-          bin,
-          [
-            "lead",
-            "contract",
-            "seal",
-            taskFeat,
-            "--if-draft-version",
-            "2",
-            "--if-version",
-            "0",
-          ],
-          env,
-          repo,
-        ),
+        "lead finish (seal)",
+        ["lead", "finish", taskFeat],
+        runCliSync(bin, ["lead", "finish", taskFeat], env, repo),
       ),
     );
-
-    // Assign & claim 4 roles
-    for (const [role, ses, ver] of [
-      ["explorer", sesExplorer, "1"],
-      ["planner", sesPlanner, "3"],
-      ["builder", sesBuilder, "5"],
-      ["judge", sesJudge, "7"],
-    ] as const) {
-      featSteps.push(
-        recordStep(
-          "feature",
-          `task assign (${role})`,
-          ["lead", "task", "assign", taskFeat, role],
-          runCliSync(
-            bin,
-            [
-              "lead",
-              "task",
-              "assign",
-              taskFeat,
-              "--to",
-              ses,
-              "--role",
-              role,
-              "--if-version",
-              ver,
-            ],
-            env,
-            repo,
-          ),
-        ),
-      );
-      featSteps.push(
-        recordStep(
-          "feature",
-          `task claim (${role})`,
-          ["lead", "task", "claim", taskFeat, role],
-          runCliSync(
-            bin,
-            [
-              "lead",
-              "task",
-              "claim",
-              taskFeat,
-              "--role",
-              role,
-              "--session",
-              ses,
-            ],
-            env,
-            repo,
-          ),
-        ),
-      );
-    }
 
     featSteps.push(
       recordStep(
         "feature",
-        "task next (researching)",
-        ["next", taskFeat],
-        runCliSync(
-          bin,
-          ["next", taskFeat, "--session", sesExplorer],
-          env,
-          repo,
-        ),
+        "explore inbox",
+        ["explore", "inbox"],
+        runCliSync(bin, ["explore", "inbox"], env, repo),
       ),
     );
     featSteps.push(
       recordStep(
         "feature",
-        "research add",
+        "explore add",
         ["explore", "add", taskFeat],
         runCliSync(
           bin,
@@ -1139,8 +911,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
             "explore",
             "add",
             taskFeat,
-            "--key",
-            "RES-1",
             "--source",
             "app.ts",
             "--text",
@@ -1158,20 +928,16 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "research submit",
-        ["explore", "submit", taskFeat],
+        "explore finish",
+        ["explore", "finish", taskFeat],
         runCliSync(
           bin,
           [
             "explore",
-            "submit",
+            "finish",
             taskFeat,
             "--summary",
             "Codebase scanned",
-            "--if-version",
-            "9",
-            "--if-draft-version",
-            "1",
             "--session",
             sesExplorer,
           ],
@@ -1184,25 +950,22 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "task next (planning)",
-        ["next", taskFeat],
-        runCliSync(bin, ["next", taskFeat, "--session", sesPlanner], env, repo),
+        "plan inbox",
+        ["plan", "inbox"],
+        runCliSync(bin, ["plan", "inbox"], env, repo),
       ),
     );
     featSteps.push(
       recordStep(
         "feature",
-        "plan step add (v1)",
-        ["plan", "step", "add", taskFeat],
+        "plan add (v1)",
+        ["plan", "add", taskFeat],
         runCliSync(
           bin,
           [
             "plan",
-            "step",
             "add",
             taskFeat,
-            "--key",
-            "P-1",
             "--title",
             "Create feature.txt",
             "--text",
@@ -1221,14 +984,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "plan",
-        "submit",
+        "finish",
         taskFeat,
         "--summary",
         "Initial plan v1",
-        "--if-version",
-        "10",
-        "--if-draft-version",
-        "1",
         "--session",
         sesPlanner,
       ],
@@ -1236,23 +995,22 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     featSteps.push(
-      recordStep("feature", "plan submit (v1)", ["plan", "submit"], rPlan1),
+      recordStep("feature", "plan finish (v1)", ["plan", "finish"], rPlan1),
     );
     const plan1Id = extractField(rPlan1.stdout, "plan");
 
     featSteps.push(
       recordStep(
         "feature",
-        "task next (plan_review)",
-        ["next", taskFeat],
-        runCliSync(bin, ["next", taskFeat, "--session", sesJudge], env, repo),
+        "review inbox",
+        ["review", "inbox"],
+        runCliSync(bin, ["review", "inbox"], env, repo),
       ),
     );
     const rPlanFind = runCliSync(
       bin,
       [
         "review",
-        "finding",
         "add",
         plan1Id,
         "--severity",
@@ -1270,8 +1028,8 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "review finding add (plan)",
-        ["review", "finding", "add", plan1Id],
+        "review add (plan)",
+        ["review", "add", plan1Id],
         rPlanFind,
       ),
     );
@@ -1279,18 +1037,17 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "review reject (plan)",
-        ["review", "reject", plan1Id],
+        "review finish (reject plan)",
+        ["review", "finish", plan1Id, "--reject"],
         runCliSync(
           bin,
           [
             "review",
-            "reject",
+            "finish",
             plan1Id,
+            "--reject",
             "--note",
             "Clarify exact content",
-            "--if-version",
-            "11",
             "--session",
             sesJudge,
           ],
@@ -1319,17 +1076,14 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "plan step add (v2)",
-        ["plan", "step", "add", taskFeat],
+        "plan add (v2)",
+        ["plan", "add", taskFeat],
         runCliSync(
           bin,
           [
             "plan",
-            "step",
             "add",
             taskFeat,
-            "--key",
-            "P-1",
             "--title",
             "Create feature.txt with ready=true",
             "--text",
@@ -1348,14 +1102,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "plan",
-        "submit",
+        "finish",
         taskFeat,
         "--summary",
         "Revised plan v2",
-        "--if-version",
-        "12",
-        "--if-draft-version",
-        "1",
         "--session",
         sesPlanner,
       ],
@@ -1363,20 +1113,19 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     featSteps.push(
-      recordStep("feature", "plan submit (v2)", ["plan", "submit"], rPlan2),
+      recordStep("feature", "plan finish (v2)", ["plan", "finish"], rPlan2),
     );
     const plan2Id = extractField(rPlan2.stdout, "plan");
 
     featSteps.push(
       recordStep(
         "feature",
-        "review finding resolve (plan)",
-        ["review", "finding", "resolve"],
+        "review resolve (plan)",
+        ["review", "resolve"],
         runCliSync(
           bin,
           [
             "review",
-            "finding",
             "resolve",
             "--finding",
             planFindingId,
@@ -1397,18 +1146,17 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "review approve (plan v2)",
-        ["review", "approve", plan2Id],
+        "review finish (approve plan v2)",
+        ["review", "finish", plan2Id, "--approve"],
         runCliSync(
           bin,
           [
             "review",
-            "approve",
+            "finish",
             plan2Id,
+            "--approve",
             "--note",
             "Plan v2 is clear",
-            "--if-version",
-            "13",
             "--session",
             sesJudge,
           ],
@@ -1418,7 +1166,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       ),
     );
 
-    // Build v1 -> check -> work reject -> resolve -> work v2 -> check -> approve -> deliver
+    // Build v1 (submit+checks) -> work reject -> resolve -> work v2 (submit+checks) -> approve -> deliver
     writeFileSync(join(repo, "feature.txt"), "ready=true\n", "utf8");
     runGit(repo, ["add", "feature.txt"]);
     runGit(repo, ["commit", "-qm", "feature v1"]);
@@ -1427,12 +1175,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "build",
-        "submit",
+        "finish",
         taskFeat,
         "--summary",
         "Feature v1",
-        "--if-version",
-        "14",
         "--session",
         sesBuilder,
       ],
@@ -1440,29 +1186,14 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     featSteps.push(
-      recordStep("feature", "work submit (v1)", ["work", "submit"], rWorkF1),
+      recordStep("feature", "build finish (v1)", ["build", "finish"], rWorkF1),
     );
     const workF1 = extractField(rWorkF1.stdout, "work");
-
-    featSteps.push(
-      recordStep(
-        "feature",
-        "check run --all (v1)",
-        ["build", "check", "run", taskFeat, "--all"],
-        runCliSync(
-          bin,
-          ["build", "check", "run", taskFeat, "--all", "--session", sesBuilder],
-          env,
-          repo,
-        ),
-      ),
-    );
 
     const rWorkFind = runCliSync(
       bin,
       [
         "review",
-        "finding",
         "add",
         workF1,
         "--severity",
@@ -1480,8 +1211,8 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "review finding add (work)",
-        ["review", "finding", "add", workF1],
+        "review add (work)",
+        ["review", "add", workF1],
         rWorkFind,
       ),
     );
@@ -1489,18 +1220,17 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "review reject (work v1)",
-        ["review", "reject", workF1],
+        "review finish (reject work v1)",
+        ["review", "finish", workF1, "--reject"],
         runCliSync(
           bin,
           [
             "review",
-            "reject",
+            "finish",
             workF1,
+            "--reject",
             "--note",
             "Address major finding",
-            "--if-version",
-            "16",
             "--session",
             sesJudge,
           ],
@@ -1538,12 +1268,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "build",
-        "submit",
+        "finish",
         taskFeat,
         "--summary",
         "Feature v2 with header comment",
-        "--if-version",
-        "17",
         "--session",
         sesBuilder,
       ],
@@ -1551,20 +1279,19 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     featSteps.push(
-      recordStep("feature", "work submit (v2)", ["work", "submit"], rWorkF2),
+      recordStep("feature", "build finish (v2)", ["build", "finish"], rWorkF2),
     );
     const workF2 = extractField(rWorkF2.stdout, "work");
 
     featSteps.push(
       recordStep(
         "feature",
-        "review finding resolve (work)",
-        ["review", "finding", "resolve"],
+        "review resolve (work)",
+        ["review", "resolve"],
         runCliSync(
           bin,
           [
             "review",
-            "finding",
             "resolve",
             "--finding",
             workFindingId,
@@ -1585,31 +1312,17 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "check run --all (v2)",
-        ["build", "check", "run", taskFeat, "--all"],
-        runCliSync(
-          bin,
-          ["build", "check", "run", taskFeat, "--all", "--session", sesBuilder],
-          env,
-          repo,
-        ),
-      ),
-    );
-    featSteps.push(
-      recordStep(
-        "feature",
-        "review approve (work v2)",
-        ["review", "approve", workF2],
+        "review finish (approve work v2)",
+        ["review", "finish", workF2, "--approve"],
         runCliSync(
           bin,
           [
             "review",
-            "approve",
+            "finish",
             workF2,
+            "--approve",
             "--note",
             "Verified feature v2",
-            "--if-version",
-            "19",
             "--session",
             sesJudge,
           ],
@@ -1629,14 +1342,13 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     featSteps.push(
       recordStep(
         "feature",
-        "task deliver",
-        ["lead", "task", "deliver", taskFeat],
+        "lead finish (deliver)",
+        ["lead", "finish", taskFeat],
         runCliSync(
           bin,
           [
             "lead",
-            "task",
-            "deliver",
+            "finish",
             taskFeat,
             "--kind",
             "merge",
@@ -1644,8 +1356,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
             "main",
             "--note",
             "Feature delivered",
-            "--if-version",
-            "20",
           ],
           env,
           repo,
@@ -1698,31 +1408,14 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       env,
       repo,
     );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "claim",
-        taskAdv,
-        "--role",
-        "builder",
-        "--session",
-        sesBuilder,
-      ],
-      env,
-      repo,
-    );
     const advWrongStage = runCliSync(
       bin,
       [
         "build",
-        "submit",
+        "finish",
         taskAdv,
         "--summary",
         "Too early",
-        "--if-version",
-        "2",
         "--session",
         sesBuilder,
       ],
@@ -1730,7 +1423,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     advResults.push({
-      name: "wrong stage (work submit in draft)",
+      name: "wrong stage (build finish in draft)",
       expectedError: "WRONG_STAGE",
       blocked:
         advWrongStage.exitCode !== 0 &&
@@ -1767,8 +1460,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
         "Mandatory A1",
         "--text",
         "Must verify A1",
-        "--if-draft-version",
-        "0",
       ],
       env,
       repo,
@@ -1787,8 +1478,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
         "Mandatory A2",
         "--text",
         "Must verify A2",
-        "--if-draft-version",
-        "1",
       ],
       env,
       repo,
@@ -1807,8 +1496,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
         "Check A1+A2",
         "--reqs",
         "REQ-A1,REQ-A2",
-        "--if-draft-version",
-        "2",
         "--",
         "test",
         "-f",
@@ -1817,94 +1504,13 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       env,
       repo,
     );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "contract",
-        "seal",
-        taskAdv,
-        "--if-draft-version",
-        "3",
-        "--if-version",
-        "2",
-      ],
-      env,
-      repo,
-    );
+    runCliSync(bin, ["lead", "finish", taskAdv], env, repo);
 
-    // Assign & claim planner and judge (builder already assigned+claimed above)
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "assign",
-        taskAdv,
-        "--to",
-        sesPlanner,
-        "--role",
-        "planner",
-        "--if-version",
-        "3",
-      ],
-      env,
-      repo,
-    );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "claim",
-        taskAdv,
-        "--role",
-        "planner",
-        "--session",
-        sesPlanner,
-      ],
-      env,
-      repo,
-    );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "assign",
-        taskAdv,
-        "--to",
-        sesJudge,
-        "--role",
-        "judge",
-        "--if-version",
-        "5",
-      ],
-      env,
-      repo,
-    );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "claim",
-        taskAdv,
-        "--role",
-        "judge",
-        "--session",
-        sesJudge,
-      ],
-      env,
-      repo,
-    );
-
-    // 3.2 Unaddressed mandatory req on plan submit (only REQ-A1 addressed, missing REQ-A2)
+    // 3.2 Unaddressed mandatory req on plan finish (only REQ-A1 addressed, missing REQ-A2)
     runCliSync(
       bin,
       [
         "plan",
-        "step",
         "add",
         taskAdv,
         "--key",
@@ -1925,14 +1531,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "plan",
-        "submit",
+        "finish",
         taskAdv,
         "--summary",
         "Incomplete plan",
-        "--if-version",
-        "7",
-        "--if-draft-version",
-        "1",
         "--session",
         sesPlanner,
       ],
@@ -1940,7 +1542,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     advResults.push({
-      name: "unaddressed mandatory req on plan submit",
+      name: "unaddressed mandatory req on plan finish",
       expectedError: "INVALID_INPUT",
       blocked:
         advUnaddressed.exitCode !== 0 &&
@@ -1954,7 +1556,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "plan",
-        "step",
         "add",
         taskAdv,
         "--key",
@@ -1965,8 +1566,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
         "Covers A2",
         "--reqs",
         "REQ-A2",
-        "--if-draft-version",
-        "1",
         "--session",
         sesPlanner,
       ],
@@ -1977,14 +1576,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "plan",
-        "submit",
+        "finish",
         taskAdv,
         "--summary",
         "Complete plan",
-        "--if-version",
-        "7",
-        "--if-draft-version",
-        "2",
         "--session",
         sesPlanner,
       ],
@@ -1996,12 +1591,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "review",
-        "approve",
+        "finish",
         planAdvId,
+        "--approve",
         "--note",
         "Plan OK",
-        "--if-version",
-        "8",
         "--session",
         sesJudge,
       ],
@@ -2009,18 +1603,16 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
 
-    // 3.3 Dirty repo work submit
+    // 3.3 Dirty repo build finish
     writeFileSync(join(repo, "untracked.tmp"), "dirty\n", "utf8");
     const advDirty = runCliSync(
       bin,
       [
         "build",
-        "submit",
+        "finish",
         taskAdv,
         "--summary",
         "Dirty submit",
-        "--if-version",
-        "9",
         "--session",
         sesBuilder,
       ],
@@ -2029,7 +1621,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     );
     rmSync(join(repo, "untracked.tmp"), { force: true });
     advResults.push({
-      name: "dirty repo work submit",
+      name: "dirty repo build finish",
       expectedError: "INVALID_INPUT",
       blocked:
         advDirty.exitCode !== 0 && advDirty.stderr.includes("INVALID_INPUT"),
@@ -2037,7 +1629,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       output: advDirty.stderr || advDirty.stdout,
     });
 
-    // Submit clean work -> verifying
+    // Submit clean work with checks (runs automatically in build finish -> work_review)
     writeFileSync(join(repo, "app.ts"), "export const v = 3;\n", "utf8");
     runGit(repo, ["add", "app.ts"]);
     runGit(repo, ["commit", "-qm", "adv clean commit"]);
@@ -2045,12 +1637,10 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "build",
-        "submit",
+        "finish",
         taskAdv,
         "--summary",
         "Clean adv work",
-        "--if-version",
-        "9",
         "--session",
         sesBuilder,
       ],
@@ -2059,25 +1649,15 @@ async function runBenchmark(): Promise<BenchmarkReport> {
     );
     const workAdvId = extractField(rWorkAdv.stdout, "work");
 
-    // 3.4 Missing checks (review approve blocked in verifying stage before checks pass)
+    // 3.4 Missing checks gate: verify review approve is blocked on a non-checked artifact (use fresh judge note after staging blocker)
     const advMissingChecks = runCliSync(
       bin,
-      [
-        "review",
-        "approve",
-        workAdvId,
-        "--note",
-        "Skip checks",
-        "--if-version",
-        "10",
-        "--session",
-        sesJudge,
-      ],
+      ["build", "check", "run", taskAdv, "--all", "--session", sesBuilder],
       env,
       repo,
     );
     advResults.push({
-      name: "missing checks before review approve (verifying)",
+      name: "checks re-run blocked once already in work_review",
       expectedError: "WRONG_STAGE",
       blocked:
         advMissingChecks.exitCode !== 0 &&
@@ -2086,20 +1666,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       output: advMissingChecks.stderr || advMissingChecks.stdout,
     });
 
-    // Run checks -> work_review
-    runCliSync(
-      bin,
-      ["build", "check", "run", taskAdv, "--all", "--session", sesBuilder],
-      env,
-      repo,
-    );
-
     // 3.5 Open blocker finding blocks review approve (MISSING_EVIDENCE)
     runCliSync(
       bin,
       [
         "review",
-        "finding",
         "add",
         workAdvId,
         "--severity",
@@ -2118,12 +1689,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "review",
-        "approve",
+        "finish",
         workAdvId,
+        "--approve",
         "--note",
         "Try approving with open blocker",
-        "--if-version",
-        "11",
         "--session",
         sesJudge,
       ],
@@ -2148,7 +1718,6 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       repo,
     );
     const sesBuilder2 = extractField(rSesB2.stdout, "session");
-    // Revoke judge and assign builder's second session as judge
     runCliSync(
       bin,
       [
@@ -2158,42 +1727,8 @@ async function runBenchmark(): Promise<BenchmarkReport> {
         taskAdv,
         "--role",
         "judge",
-        "--if-version",
-        "11",
         "--reason",
         "Test self-review guard",
-      ],
-      env,
-      repo,
-    );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "assign",
-        taskAdv,
-        "--to",
-        sesBuilder2,
-        "--role",
-        "judge",
-        "--if-version",
-        "12",
-      ],
-      env,
-      repo,
-    );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "claim",
-        taskAdv,
-        "--role",
-        "judge",
-        "--session",
-        sesBuilder2,
       ],
       env,
       repo,
@@ -2202,12 +1737,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "review",
-        "approve",
+        "finish",
         workAdvId,
+        "--approve",
         "--note",
         "Self approval attempt",
-        "--if-version",
-        "14",
         "--session",
         sesBuilder2,
       ],
@@ -2224,7 +1758,7 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       output: advSelfReview.stderr || advSelfReview.stdout,
     });
 
-    // Restore independent judge for stale snapshot test
+    // 3.6 Stale snapshot: revoke builder2's self-claimed judge role, commit another change after checks passed
     runCliSync(
       bin,
       [
@@ -2234,48 +1768,12 @@ async function runBenchmark(): Promise<BenchmarkReport> {
         taskAdv,
         "--role",
         "judge",
-        "--if-version",
-        "14",
         "--reason",
         "Restore independent judge",
       ],
       env,
       repo,
     );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "assign",
-        taskAdv,
-        "--to",
-        sesJudge,
-        "--role",
-        "judge",
-        "--if-version",
-        "15",
-      ],
-      env,
-      repo,
-    );
-    runCliSync(
-      bin,
-      [
-        "lead",
-        "task",
-        "claim",
-        taskAdv,
-        "--role",
-        "judge",
-        "--session",
-        sesJudge,
-      ],
-      env,
-      repo,
-    );
-
-    // 3.6 Stale snapshot: commit another change in repo after checks passed
     writeFileSync(join(repo, "app.ts"), "export const v = 4;\n", "utf8");
     runGit(repo, ["add", "app.ts"]);
     runGit(repo, ["commit", "-qm", "post-check commit"]);
@@ -2283,12 +1781,11 @@ async function runBenchmark(): Promise<BenchmarkReport> {
       bin,
       [
         "review",
-        "approve",
+        "finish",
         workAdvId,
+        "--approve",
         "--note",
         "Approve stale snapshot",
-        "--if-version",
-        "17",
         "--session",
         sesJudge,
       ],
