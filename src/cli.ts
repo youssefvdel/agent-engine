@@ -879,9 +879,10 @@ async function dispatchAsyncCore(
     }
   }
   if (group === "check" && action === "run" && !p.bools.has("help")) {
-    verifyFlags(p, ["task", "check", "all", "session"], [2, 3]);
+    verifyFlags(p, ["task", "check", "all", "session", "in-repo"], [2, 3]);
     const hasCheck = p.flags.has("check");
     const hasAll = p.bools.has("all");
+    const inRepo = p.bools.has("in-repo");
     usage(
       (hasCheck ? 1 : 0) + (hasAll ? 1 : 0) === 1,
       "Pass either --check KEY or --all",
@@ -897,6 +898,7 @@ async function dispatchAsyncCore(
           task: taskId,
           all: true,
           session: sessionId,
+          ...(inRepo ? { inRepo: true } : {}),
         });
         if (res.mode !== "all") {
           throw new BitDeskError("INTERNAL", "Unexpected check result", 9);
@@ -907,6 +909,7 @@ async function dispatchAsyncCore(
         task: taskId,
         checkKey: getFlag(p.flags, "check"),
         session: sessionId,
+        ...(inRepo ? { inRepo: true } : {}),
       });
       if (res.mode !== "single") {
         throw new BitDeskError("INTERNAL", "Unexpected check result", 9);

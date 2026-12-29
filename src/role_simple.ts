@@ -575,7 +575,15 @@ export async function handleSimpleRoleCommand(
   if (category === "build" && action === "finish") {
     verifyFlags(
       p,
-      ["task", "summary", "if-version", "worktree", "session", "key"],
+      [
+        "task",
+        "summary",
+        "if-version",
+        "worktree",
+        "session",
+        "key",
+        "in-repo",
+      ],
       [2, 3],
     );
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
@@ -583,6 +591,7 @@ export async function handleSimpleRoleCommand(
     ensureRoleClaimed(engine, taskId, category, session);
     const worktree = p.flags.get("worktree");
     const key = p.flags.get("key");
+    const inRepo = p.bools.has("in-repo");
     const submitted = engine.workSubmit({
       task: taskId,
       summary: getFlag(p.flags, "summary"),
@@ -598,6 +607,7 @@ export async function handleSimpleRoleCommand(
       task: taskId,
       all: true,
       session,
+      ...(inRepo ? { inRepo: true } : {}),
     });
     if (checked.mode !== "all") {
       throw new BitDeskError("INTERNAL", "Unexpected check result", 9);

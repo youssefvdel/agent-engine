@@ -1120,3 +1120,72 @@ test("orchestrator auto-claims offered role, --role lead alias works, and check 
   );
   expect(revSealed).toContain("rev=2 stage=building");
 });
+
+test("build finish --in-repo runs checks in primary repo tree so gitignored fixtures work safely", async () => {
+  const f = makeFixture();
+  writeFileSync(join(f.repo, ".gitignore"), "local-fixture.dat\n");
+  execFileSync("git", ["-C", f.repo, "add", ".gitignore"]);
+  execFileSync("git", [
+    "-C",
+    f.repo,
+    "commit",
+    "-q",
+    "-m",
+    "gitignore fixture",
+  ]);
+  // Gitignored local fixture exists ONLY in primary repo tree, not in detached worktree.
+  writeFileSync(join(f.repo, "local-fixture.dat"), "artifact-data\n");
+
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "In-repo check",
+      "--goal",
+      "Read gitignored fixture",
+      "--",
+      "test",
+      "-f",
+      "local-fixture.dat",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  // Default detached worktree does NOT have gitignored file -> CHECK_FAILED.
+  await expect(
+    dispatchAsync(
+      [
+        "build",
+        "finish",
+        taskId,
+        "--summary",
+        "try detached",
+        "--session",
+        sBuild,
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "CHECK_FAILED" });
+
+  // First failed check moved task back to building; re-running with --in-repo passes!
+  const ok = await dispatchAsync(
+    [
+      "build",
+      "finish",
+      taskId,
+      "--summary",
+      "run in repo",
+      "--in-repo",
+      "--session",
+      sBuild,
+    ],
+    f.home,
+  );
+  expect(ok).toContain("passed=1 failed=0 stage=work_review");
+});

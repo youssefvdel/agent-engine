@@ -64,6 +64,7 @@ const BOOLEAN_FLAGS = new Set([
   "force",
   "approve",
   "reject",
+  "in-repo",
   "help",
 ]);
 

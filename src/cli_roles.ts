@@ -68,8 +68,8 @@ export function roleHelp(category: RoleCategory): string {
     case "build":
       return `bk build <command> (commits work & runs checks)
   inbox [--project ID]
-  finish [TASK] --summary S [--worktree PATH] --session ID  (submits + runs all checks)
-  check (run | list | recover)`;
+  finish [TASK] --summary S [--worktree PATH] [--in-repo] --session ID  (submits + runs all checks)
+  check (run [--in-repo] | list | recover)`;
     case "review":
       return `bk review <command> (reviews plan or finished work)
   inbox [--project ID]

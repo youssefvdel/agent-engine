@@ -10,7 +10,7 @@
 | **`bk lead`** | `start`, `inbox`, `finish` *(seal draft or deliver verified)*, `task (new\|list\|assign\|revoke\|pause\|resume\|cancel)`, `contract (start\|show\|req add\|edit\|remove\|check add\|edit\|remove)`, `project (add\|list)` |
 | **`bk explore`** | `inbox`, `add` *(`--text`; separate multiple with `---`)*, `edit <KEY>` *(`--text` or `--old`/`--new`)*, `finish` *(→ `plan`)* |
 | **`bk plan`** | `inbox`, `add` *(`--text`; separate multiple with `---`)*, `edit <KEY>` *(`--text` or `--old`/`--new`)*, `finish` *(→ `review`)* |
-| **`bk build`** | `inbox`, `finish` *(submit + run all checks + detect Git file conflicts)*, `check (run\|list\|recover)` |
+| **`bk build`** | `inbox`, `finish` *(submit + run checks + detect Git file conflicts; `--in-repo` or `BITDESK_CHECK_USE_REPO=1` for gitignored fixtures)*, `check (run\|list\|recover)` |
 | **`bk review`** | `inbox`, `show <PL-*\|W-*>`, `add` *(finding)*, `edit <RF-ID>` *(`--text` or `--old`/`--new`)*, `resolve`, `finish (--approve\|--reject)` |
 
 ## Shared Core

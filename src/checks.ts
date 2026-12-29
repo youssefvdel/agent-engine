@@ -12,7 +12,10 @@ import { BitDeskError, ensure } from "./errors.ts";
 import { queueRoleHandoffNotice } from "./role_queues.ts";
 import {
   assertContainedCwd,
+  checkedRepository,
   createDetachedWorktree,
+  git,
+  headCommitOid,
   removeDetachedWorktree,
 } from "./git.ts";
 import type {
@@ -386,11 +389,14 @@ export async function runSingleCheck(
     checkKey: string;
     sessionId: string;
     deferAdvance?: boolean;
+    inRepo?: boolean;
   },
 ): Promise<CheckExecutionOutcome> {
   const taskId = identifier(input.taskId, "task");
   const checkKey = keyName(input.checkKey, "check key");
   const sessionId = identifier(input.sessionId, "session");
+  const useRepo =
+    input.inRepo === true || process.env.BITDESK_CHECK_USE_REPO === "1";
   const env = allowlistedEnv();
   const envSha = hashAllowlistedEnv(env);
 
@@ -614,8 +620,35 @@ export async function runSingleCheck(
     | { ok: false; error: BitDeskError; errorCode: string };
 
   try {
-    createDetachedWorktree(binding.absolute_path, wtPath, snapshot.commit_oid);
-    const resolvedCwd = assertContainedCwd(wtPath, check.cwd_rel);
+    let runRoot: string;
+    if (useRepo) {
+      const repo = checkedRepository(binding.absolute_path);
+      const currentHead = headCommitOid(repo.path);
+      if (currentHead !== snapshot.commit_oid) {
+        throw new BitDeskError(
+          "STALE_SNAPSHOT",
+          `Repository HEAD (${currentHead ?? "unborn"}) does not match snapshot ${snapshot.commit_oid}`,
+          5,
+        );
+      }
+      const status = git(repo.path, "status", "--porcelain=v1");
+      if (status.length > 0) {
+        throw new BitDeskError(
+          "INVALID_INPUT",
+          "Git working tree is dirty; commit or remove tracked/untracked changes before --in-repo check",
+          2,
+        );
+      }
+      runRoot = repo.path;
+    } else {
+      createDetachedWorktree(
+        binding.absolute_path,
+        wtPath,
+        snapshot.commit_oid,
+      );
+      runRoot = wtPath;
+    }
+    const resolvedCwd = assertContainedCwd(runRoot, check.cwd_rel);
     const argv = JSON.parse(check.argv_json) as string[];
     const exec = await runAllowlistedArgv({
       argv,
@@ -630,10 +663,18 @@ export async function runSingleCheck(
         ? error
         : new BitDeskError("IO_FAILURE", "Check worktree execution failed", 8);
     const errorCode =
-      melErr.code === "INVALID_INPUT" ? "PATH_ESCAPE" : "WORKTREE_ERROR";
+      melErr.code === "STALE_SNAPSHOT"
+        ? "STALE_SNAPSHOT"
+        : melErr.code === "INVALID_INPUT"
+          ? useRepo
+            ? "DIRTY_TREE"
+            : "PATH_ESCAPE"
+          : "WORKTREE_ERROR";
     execOutcome = { ok: false, error: melErr, errorCode };
   } finally {
-    removeDetachedWorktree(binding.absolute_path, wtPath);
+    if (!useRepo) {
+      removeDetachedWorktree(binding.absolute_path, wtPath);
+    }
   }
 
   let stdoutBlob: StagedObjectMeta | null = null;
@@ -924,7 +965,7 @@ export async function runSingleCheck(
 
 export async function runAllChecks(
   store: Store,
-  input: { taskId: string; sessionId: string },
+  input: { taskId: string; sessionId: string; inRepo?: boolean },
 ): Promise<{
   total: number;
   passed: number;
@@ -984,6 +1025,7 @@ export async function runAllChecks(
         checkKey: check.check_key,
         sessionId,
         deferAdvance: true,
+        ...(input.inRepo === undefined ? {} : { inRepo: input.inRepo }),
       });
       passedCount++;
       completedRuns.push(outcome.run);

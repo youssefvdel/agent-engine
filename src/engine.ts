@@ -1444,6 +1444,7 @@ export class Engine {
     checkKey?: string;
     all?: boolean;
     session: string;
+    inRepo?: boolean;
   }): Promise<
     | {
         mode: "single";
@@ -1464,6 +1465,7 @@ export class Engine {
       const res = await runAllChecks(this.store, {
         taskId: input.task,
         sessionId: input.session,
+        ...(input.inRepo === undefined ? {} : { inRepo: input.inRepo }),
       });
       return { mode: "all", ...res };
     }
@@ -1477,6 +1479,7 @@ export class Engine {
       taskId: input.task,
       checkKey: input.checkKey,
       sessionId: input.session,
+      ...(input.inRepo === undefined ? {} : { inRepo: input.inRepo }),
     });
     return { mode: "single", ...res };
   }
