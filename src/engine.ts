@@ -129,6 +129,8 @@ function parseCompositeCursor(
   return { createdAt, id: identifier(id, `${label} cursor id`) };
 }
 
+const OFFERED_LEASE_EXPIRES_AT = "9999-12-31T23:59:59.000Z";
+
 function expiresAfter(minutes: number): string {
   return new Date(Date.now() + minutes * 60_000).toISOString();
 }
@@ -875,7 +877,7 @@ export class Engine {
           input.session,
           targetRole,
           nextEpoch,
-          expiresAfter(15),
+          OFFERED_LEASE_EXPIRES_AT,
           stamp,
           stamp,
         );

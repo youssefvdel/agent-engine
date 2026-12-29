@@ -1633,3 +1633,55 @@ test("bk show C-*/CD-*, contract show --full, CR-* full sha/--stdout/--stderr, a
     dispatchAsync(["show", crId, "--stdout", "--stderr"], f.home),
   ).rejects.toMatchObject({ code: "USAGE" });
 });
+
+test("offered assignment does not expire while waiting; 30m lease starts on claim", async () => {
+  const f = makeFixture();
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Long offline build",
+      "--goal",
+      "Keep offered role alive until first bk call",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+  await dispatchAsync(
+    ["lead", "task", "assign", taskId, "--to", sBuild, "--role", "builder"],
+    f.home,
+  );
+  const offered = f.engine.store.db
+    .query<{ status: string; lease_expires_at: string }, [string, string]>(
+      "SELECT status, lease_expires_at FROM assignments WHERE task_id=? AND session_id=?",
+    )
+    .get(taskId, sBuild)!;
+  expect(offered.status).toBe("offered");
+  expect(offered.lease_expires_at).toBe("9999-12-31T23:59:59.000Z");
+
+  // Auto-claim on first build finish starts the real 30-min active lease.
+  await dispatchAsync(
+    ["build", "finish", taskId, "--summary", "done", "--session", sBuild],
+    f.home,
+  );
+  const active = f.engine.store.db
+    .query<{ status: string; lease_expires_at: string }, [string, string]>(
+      "SELECT status, lease_expires_at FROM assignments WHERE task_id=? AND session_id=?",
+    )
+    .get(taskId, sBuild)!;
+  expect(active.status).toBe("active");
+  expect(Date.parse(active.lease_expires_at)).toBeGreaterThan(
+    Date.now() + 20 * 60_000,
+  );
+  expect(Date.parse(active.lease_expires_at)).toBeLessThan(
+    Date.now() + 45 * 60_000,
+  );
+});
