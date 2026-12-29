@@ -678,7 +678,8 @@ export async function handleSimpleRoleCommand(
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
     const task = engine.task(taskId);
     const session = actorSession(p.flags);
-    if (task.stage === "draft") {
+    const summary = engine.contractSummary(taskId);
+    if (task.stage === "draft" || summary.mode === "draft") {
       ensureOrchestratorClaimed(engine, taskId, session);
       const r = engine.sealContract({
         task: taskId,

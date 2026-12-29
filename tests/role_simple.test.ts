@@ -1066,4 +1066,57 @@ test("orchestrator auto-claims offered role, --role lead alias works, and check 
     f.home,
   );
   expect(sealed).toContain("stage=building");
+
+  // Revising a contract while task.stage === 'building' can also be sealed via `bk lead finish`!
+  const revStart = await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "start",
+      taskId,
+      "--revise",
+      "--if-version",
+      String(f.engine.task(taskId).version),
+      "--session",
+      sLead,
+    ],
+    f.home,
+  );
+  expect(revStart).toContain("status=editing");
+  await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "req",
+      "add",
+      taskId,
+      "--text",
+      "Revised requirement",
+      "--session",
+      sLead,
+    ],
+    f.home,
+  );
+  await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "check",
+      "add",
+      taskId,
+      "--timeout",
+      "1500",
+      "--session",
+      sLead,
+      "--",
+      "echo",
+      "v2",
+    ],
+    f.home,
+  );
+  const revSealed = await dispatchAsync(
+    ["lead", "finish", taskId, "--session", sLead],
+    f.home,
+  );
+  expect(revSealed).toContain("rev=2 stage=building");
 });

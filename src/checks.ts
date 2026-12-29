@@ -40,6 +40,8 @@ const ENV_ALLOWLIST = [
   "TERM",
   "TZ",
   "TMPDIR",
+  "XDG_RUNTIME_DIR",
+  "DBUS_SESSION_BUS_ADDRESS",
 ] as const;
 
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
