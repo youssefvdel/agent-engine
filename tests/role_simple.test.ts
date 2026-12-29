@@ -2179,3 +2179,75 @@ test("H1-H8: brief (<=40 lines plain text), attachments (message/review), findin
     JSON.parse(watched.split("\n")[0]!) as unknown;
   }).not.toThrow();
 });
+
+test("bk brief on unassigned session shows open stage role and NEXT (read-only) and touches last_seen_at", async () => {
+  const f = makeFixture();
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const aPeek = f.engine.registerAgent({ name: "p", provider: "external" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const sPeek = f.engine.startSession({ agent: aPeek.id, adapter: "cli" }).id;
+
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Brief role resolution",
+      "--goal",
+      "Fresh builder sees NEXT instead of WAIT",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  // Backdate last_seen_at to confirm brief refreshes it.
+  const oldTs = "2000-01-01T00:00:00.000Z";
+  f.engine.store.db
+    .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
+    .run(oldTs, sBuild);
+
+  // Unassigned builder gets role=builder(unclaimed) + actionable NEXT, without claiming prematurely.
+  const briefOpen = await dispatchAsync(
+    ["brief", taskId, "--session", sBuild],
+    f.home,
+  );
+  expect(briefOpen).toContain("role=builder(unclaimed)");
+  expect(briefOpen).toContain(`NEXT bk build finish ${taskId}`);
+  expect(briefOpen).not.toContain("WAIT for builder");
+  const seenAfter = f.engine.store.db
+    .query<{ last_seen_at: string }, [string]>(
+      "SELECT last_seen_at FROM sessions WHERE id=?",
+    )
+    .get(sBuild)!;
+  expect(seenAfter.last_seen_at).not.toBe(oldTs);
+  const assignCount = f.engine.store.db
+    .query<{ cnt: number }, [string]>(
+      "SELECT count(*) AS cnt FROM assignments WHERE task_id=?",
+    )
+    .get(taskId)!;
+  expect(assignCount.cnt).toBe(0);
+
+  // Once offered to sBuild, sBuild sees role=builder(offered) + NEXT, while sPeek sees role=observer + WAIT.
+  await dispatchAsync(
+    ["lead", "task", "assign", taskId, "--to", sBuild, "--role", "builder"],
+    f.home,
+  );
+  const briefOffered = await dispatchAsync(
+    ["brief", taskId, "--session", sBuild],
+    f.home,
+  );
+  expect(briefOffered).toContain("role=builder(offered)");
+  expect(briefOffered).toContain(`NEXT bk build finish ${taskId}`);
+
+  const briefOther = await dispatchAsync(
+    ["brief", taskId, "--session", sPeek],
+    f.home,
+  );
+  expect(briefOther).toContain("role=observer");
+  expect(briefOther).toContain("WAIT for builder");
+});

@@ -379,7 +379,7 @@ test("CLI output is compact plain text and does not leak JSON", () => {
   );
   expect(project).toStartWith("OK project=");
   const version = dispatch(["version"], f.home);
-  expect(version).toBe(`bk v0.1.0 schema=${SCHEMA_VERSION}`);
+  expect(version).toBe(`bk v0.1.1 schema=${SCHEMA_VERSION}`);
   const agent = dispatch(
     ["agent", "register", "--name", "CLI builder", "--provider", "test"],
     f.home,

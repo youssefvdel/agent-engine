@@ -1,6 +1,6 @@
 # BitDesk (`bk`)
 
-![version](https://img.shields.io/badge/version-0.1.0-blue)
+![version](https://img.shields.io/badge/version-0.1.1-blue)
 ![runtime](https://img.shields.io/badge/Bun-%3E%3D1.5-black)
 ![schema](https://img.shields.io/badge/SQLite-schema%20v7-informational)
 ![status](https://img.shields.io/badge/status-field%20testing%20(nt--sidecar)-orange)
@@ -9,7 +9,7 @@ A **CLI-first coordination kernel for AI engineering agents** — TypeScript, Bu
 
 Instead of passing bulky YAML handoff files or long chat transcripts between models, agents coordinate through short, deterministic CLI commands backed by `BEGIN IMMEDIATE` SQLite transactions, immutable audit events, clean Git snapshots, argv-only acceptance checks, and independent review gates.
 
-> **Status (`v0.1.0`):** Provisional name (`BitDesk` / `bk`). Actively field-tested against the `nt-sidecar` project to shake out real multi-agent workflow edge cases. Expect rough edges and breaking refinements while dogfooding.
+> **Status (`v0.1.1`):** Provisional name (`BitDesk` / `bk`). Actively field-tested against the `nt-sidecar` project to shake out real multi-agent workflow edge cases. Expect rough edges and breaking refinements while dogfooding.
 
 ---
 
@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/youssefvdel/bitdesk/main/install.sh
 ```
 
 - Installs `bk` (and `bitdesk` alias) to `~/.local/bin` and verifies SHA-256.
-- Pin a version: `BITDESK_VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/youssefvdel/bitdesk/main/install.sh | sh`
+- Pin a version: `BITDESK_VERSION=v0.1.1 curl -fsSL https://raw.githubusercontent.com/youssefvdel/bitdesk/main/install.sh | sh`
 - Custom location: `BITDESK_INSTALL_DIR=/usr/local/bin ...`
 - Manual downloads: [GitHub Releases](https://github.com/youssefvdel/bitdesk/releases/latest)
 
@@ -150,7 +150,7 @@ Also included:
 - **OpenCode V2 adapter (`adapters/opencode/`):** Registers `bk_*` tools with CR collapse, secret redaction, and head/tail output shaping.
 - **Agent skills (`skills/`):** Drop-in skill guides (`bk`, `bk-lead`, `bk-explore`, `bk-plan`, `bk-build`, `bk-review`).
 
-**Not implemented (by design for v0.1.0):** Background daemon, HTTP/MCP server, multi-user auth, OS sandbox isolation, `outbox` delivery worker, `policies` table.
+**Not implemented (by design for v0.1.1):** Background daemon, HTTP/MCP server, multi-user auth, OS sandbox isolation, `outbox` delivery worker, `policies` table.
 
 ---
 

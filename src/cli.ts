@@ -167,7 +167,7 @@ function dispatchCore(
   }
   if (group === "version" && !action) {
     verifyFlags(p, [], 1);
-    return `bk v0.1.0 schema=${SCHEMA_VERSION}`;
+    return `bk v0.1.1 schema=${SCHEMA_VERSION}`;
   }
   if (group === "web" && !action) {
     throw new BitDeskError("INTERNAL", "Use dispatchAsync for web", 9);

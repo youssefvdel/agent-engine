@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { formatTaskNext } from "./cli_workflow.ts";
-import type { Store } from "./db.ts";
+import { OPERATOR_SESSION, utc, type Store } from "./db.ts";
 import type { Engine } from "./engine.ts";
 import { ensure } from "./errors.ts";
 import type { EventRow, InboxRow } from "./model.ts";
@@ -16,7 +16,9 @@ import {
   verifyObjectFile,
   writeObjectBlob,
 } from "./objects.ts";
+import { categoryForStage, roleCategoryToInternal } from "./role_queues.ts";
 import { identifier, nonempty, preview, role } from "./validation.ts";
+import { touchSession } from "./workflow_common.ts";
 
 export const MAX_SUMMARY_LENGTH = 12_000;
 const MAX_MESSAGE_FILES = 10;
@@ -348,15 +350,70 @@ export function buildBrief(
   input: { taskId: string; sessionId?: string; since?: string },
 ): BriefPayload {
   const task = engine.task(input.taskId);
+  if (input.sessionId && input.sessionId !== OPERATOR_SESSION) {
+    const exists = engine.store.db
+      .query<{ id: string }, [string]>(
+        "SELECT id FROM sessions WHERE id=? AND status='active'",
+      )
+      .get(input.sessionId);
+    if (exists) {
+      engine.store.write(() => {
+        touchSession(engine.store, input.sessionId!, utc());
+      });
+    }
+  }
   const roleInfo = input.sessionId
     ? (() => {
         try {
           return engine.nextForCaller(task.id, input.sessionId);
         } catch {
-          return { task, role: "observer", sessionId: input.sessionId };
+          // Read-only brief must not silently lock/claim a role for observers (e.g. judge peeking at building).
+          // Instead, resolve offered role or open stage role so fresh workers see the real NEXT command.
+          const offered = engine.store.db
+            .query<{ role: string }, [string, string]>(
+              "SELECT role FROM assignments WHERE task_id=? AND session_id=? AND status='offered' LIMIT 1",
+            )
+            .get(task.id, input.sessionId);
+          if (offered) {
+            return {
+              task,
+              role: offered.role,
+              sessionId: input.sessionId,
+              label: `${offered.role}(offered)`,
+            };
+          }
+          const stageCat = categoryForStage(task.stage);
+          if (stageCat) {
+            const stageRole = roleCategoryToInternal(stageCat);
+            const holder = engine.store.db
+              .query<{ session_id: string }, [string, string]>(
+                "SELECT session_id FROM assignments WHERE task_id=? AND role=? AND status IN ('active','offered') LIMIT 1",
+              )
+              .get(task.id, stageRole);
+            if (!holder) {
+              return {
+                task,
+                role: stageRole,
+                sessionId: input.sessionId,
+                label: `${stageRole}(unclaimed)`,
+              };
+            }
+          }
+          return {
+            task,
+            role: "observer",
+            sessionId: input.sessionId,
+            label: "observer",
+          };
         }
       })()
-    : { task, role: "operator", sessionId: "S-operator" };
+    : {
+        task,
+        role: "operator",
+        sessionId: "S-operator",
+        label: "operator",
+      };
+  const roleLabel = "label" in roleInfo ? roleInfo.label : roleInfo.role;
 
   const contract = engine.contractSummary(task.id);
   const requirements =
@@ -492,7 +549,7 @@ export function buildBrief(
       lane: task.lane,
       paused: task.paused,
       version: task.version,
-      role: roleInfo.role,
+      role: roleLabel,
     },
     ids: {
       contract: task.current_contract_id,

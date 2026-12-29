@@ -184,7 +184,7 @@ echo "PASS backup, restore --force, and doctor verification"
 # Both 'bk' and 'bitdesk' binary names work + 'bk start' + 'bk next' auto-discovery.
 BITDESK_EXE="$ROOT/dist/bitdesk"
 [[ -x "$BITDESK_EXE" ]] || { echo "missing bitdesk symlink: $BITDESK_EXE" >&2; exit 1; }
-[[ "$("$BITDESK_EXE" version)" == "bk v0.1.0"* ]]
+[[ "$("$BITDESK_EXE" version)" == "bk v0.1.1"* ]]
 AUTO_HOME="$TEMP/auto-home"
 [[ "$("$BITDESK_EXE" init --home "$AUTO_HOME")" == OK* ]]
 AG_AUTO="$(getfield "$("$BITDESK_EXE" --home "$AUTO_HOME" agent register --name AutoB --provider cli)" agent)"
