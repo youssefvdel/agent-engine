@@ -246,11 +246,16 @@ export function researchSubmit(
     expectedDraftVersion?: number;
     session: string;
     key?: string;
+    nextStep?: string;
   },
 ): ResearchSubmitResult {
   const taskId = identifier(input.task, "task");
   const sessionId = identifier(input.session, "session");
   const summary = nonempty(input.summary, "research summary", 12_000);
+  const nextStep =
+    input.nextStep === undefined
+      ? undefined
+      : nonempty(input.nextStep, "next-step", 2000);
   const expectedVer = nonnegativeInteger(input.expectedVersion, "if-version");
   const expectedDraftVer =
     input.expectedDraftVersion === undefined
@@ -262,6 +267,7 @@ export function researchSubmit(
     expectedVersion: expectedVer,
     expectedDraftVersion: expectedDraftVer ?? null,
     summary,
+    ...(nextStep === undefined ? {} : { nextStep }),
   };
 
   return store.write(() => {
@@ -378,6 +384,7 @@ export function researchSubmit(
     const researchId = store.nextId("RS", "artifacts");
     const bodyObj = {
       summary,
+      ...(nextStep === undefined ? {} : { nextStep }),
       items: items.map((item) => ({
         key: item.item_key,
         source: item.source,
@@ -690,11 +697,16 @@ export function planSubmit(
     expectedDraftVersion?: number;
     session: string;
     key?: string;
+    nextStep?: string;
   },
 ): PlanSubmitResult {
   const taskId = identifier(input.task, "task");
   const sessionId = identifier(input.session, "session");
   const summary = nonempty(input.summary, "plan summary", 12_000);
+  const nextStep =
+    input.nextStep === undefined
+      ? undefined
+      : nonempty(input.nextStep, "next-step", 2000);
   const expectedVer = nonnegativeInteger(input.expectedVersion, "if-version");
   const expectedDraftVer =
     input.expectedDraftVersion === undefined
@@ -706,6 +718,7 @@ export function planSubmit(
     expectedVersion: expectedVer,
     expectedDraftVersion: expectedDraftVer ?? null,
     summary,
+    ...(nextStep === undefined ? {} : { nextStep }),
   };
 
   return store.write(() => {
@@ -848,6 +861,7 @@ export function planSubmit(
     const planId = store.nextId("PL", "artifacts");
     const bodyObj = {
       summary,
+      ...(nextStep === undefined ? {} : { nextStep }),
       steps: parsedSteps.map((s) => ({
         key: s.step.step_key,
         order: s.step.sort_order,
@@ -1525,6 +1539,7 @@ export type ResearchShowResult =
       kind: "artifact";
       artifact: ArtifactRow;
       summary: string;
+      nextStep: string | null;
       items: ResearchShowItem[];
     }
   | {
@@ -1570,6 +1585,7 @@ export function researchShow(store: Store, id: string): ResearchShowResult {
   );
   const parsed = JSON.parse(artifact.body_json) as {
     summary?: unknown;
+    nextStep?: unknown;
     items?: unknown;
   };
   const items: ResearchShowItem[] = Array.isArray(parsed.items)
@@ -1588,6 +1604,7 @@ export function researchShow(store: Store, id: string): ResearchShowResult {
     artifact,
     summary:
       typeof parsed.summary === "string" ? parsed.summary : artifact.summary,
+    nextStep: typeof parsed.nextStep === "string" ? parsed.nextStep : null,
     items,
   };
 }

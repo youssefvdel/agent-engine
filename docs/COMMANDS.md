@@ -1,6 +1,6 @@
 # BitDesk (`bk`) — Minimal Self-Describing CLI Reference
 
-> Single source of truth for the implemented CLI in `src/cli.ts`, `src/cli_roles.ts`, `src/role_simple.ts`, and `src/cli_help.ts` (v0.1.1, schema v7).
+> Single source of truth for the implemented CLI in `src/cli.ts`, `src/cli_roles.ts`, `src/role_simple.ts`, and `src/cli_help.ts` (v0.1.2, schema v7).
 > Removed redundant verbs (`seal`, `deliver`, `submit`, `step`, `approve`, `reject`, `finding add`, `<role> next`, `<role> claim`, `task claim|release|heartbeat|graph|depend`) return `ERR USAGE` with a 1-line replacement hint.
 
 ## Roles (every role uses `inbox` · `add` · `edit` · `finish`)
@@ -10,7 +10,7 @@
 | **`bk lead`** | `start`, `inbox`, `finish` *(seal draft, deliver verified, or `--waive-review --reason` from `work_review`)*, `task (new\|list\|assign\|revoke\|pause\|resume\|cancel)`, `contract (start\|show [--full]\|req add\|edit\|remove\|check add\|edit\|remove)`, `project (add\|set\|list)` |
 | **`bk explore`** | `inbox`, `add` *(`--text`; separate multiple with `---`)*, `edit <KEY>` *(`--text` or `--old`/`--new`)*, `finish` *(→ `plan`)* |
 | **`bk plan`** | `inbox`, `add` *(`--text`; separate multiple with `---`)*, `edit <KEY>` *(`--text` or `--old`/`--new`)*, `finish` *(→ `review`)* |
-| **`bk build`** | `inbox`, `finish` *(submit + run checks + `--evidence f1,f2` + `--in-repo`\|`--detached`)*, `check (run\|list\|tail\|recover)` |
+| **`bk build`** | `inbox`, `finish` *(submit + run checks + `--evidence f1,f2` + `--next-step`\|`--next-step-file` + `--in-repo`\|`--detached`)*, `check (run\|list\|tail\|recover)` |
 | **`bk review`** | `inbox`, `show <PL-*\|W-*>`, `findings <T-*\|W-*>`, `add` *(finding)*, `edit <RF-ID>` *(`--text` or `--old`/`--new`)*, `resolve`, `finish (--approve\|--reject)` |
 
 ## Shared Core

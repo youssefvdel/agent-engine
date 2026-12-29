@@ -1584,6 +1584,7 @@ export class Engine {
     worktree?: string;
     key?: string;
     evidencePaths?: string[];
+    nextStep?: string;
   }): WorkSubmitResult {
     return workSubmit(this.store, input);
   }
@@ -1829,6 +1830,7 @@ export class Engine {
     expectedDraftVersion?: number;
     session: string;
     key?: string;
+    nextStep?: string;
   }): ResearchSubmitResult {
     return researchSubmit(this.store, input);
   }
@@ -1858,6 +1860,7 @@ export class Engine {
     expectedDraftVersion?: number;
     session: string;
     key?: string;
+    nextStep?: string;
   }): PlanSubmitResult {
     return planSubmit(this.store, input);
   }

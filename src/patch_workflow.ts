@@ -214,11 +214,16 @@ export function workSubmit(
     worktree?: string;
     key?: string;
     evidencePaths?: string[];
+    nextStep?: string;
   },
 ): WorkSubmitResult {
   const taskId = identifier(input.task, "task");
   const sessionId = identifier(input.session, "session");
   const summary = nonempty(input.summary, "work summary", 12_000);
+  const nextStep =
+    input.nextStep === undefined
+      ? undefined
+      : nonempty(input.nextStep, "next-step", 2000);
   const expectedVer = nonnegativeInteger(input.expectedVersion, "if-version");
   const worktreeNorm =
     input.worktree === undefined
@@ -232,6 +237,7 @@ export function workSubmit(
     summary,
     worktree: worktreeNorm,
     ...(evidencePaths.length > 0 ? { evidencePaths } : {}),
+    ...(nextStep === undefined ? {} : { nextStep }),
   };
 
   // Pre-transaction replay check before auth/Git subprocesses.
@@ -443,6 +449,7 @@ export function workSubmit(
       worktree: captured.worktreePath,
       changedFiles,
       ...(evidenceList.length > 0 ? { evidence: evidenceList } : {}),
+      ...(nextStep === undefined ? {} : { nextStep }),
     };
     const bodyJson = JSON.stringify(bodyObj);
     const bodySha256 = digest(bodyJson);

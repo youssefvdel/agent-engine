@@ -16,8 +16,8 @@ git add -A && git commit -m "feat: implement task"
 
 # 3. Submit snapshot + attach evidence + run checks -> work_review
 # Uses project check_mode (worktree or in-repo); override with --in-repo or --detached.
-# --summary up to 12000 chars or --summary-file FILE.
-bk build finish --summary "Implemented expiry guard and tests" [--evidence f1,f2]
+# --summary up to 12000 chars or --summary-file FILE; optional --next-step / --next-step-file (up to 2000 chars).
+bk build finish --summary "Implemented expiry guard and tests" [--next-step "Next slice: add refresh rotation"] [--evidence f1,f2]
 ```
 
 If another active task touched the same file, output includes:

@@ -59,6 +59,8 @@ const ALLOWED = new Set([
   "checks",
   "evidence",
   "summary-file",
+  "next-step",
+  "next-step-file",
   "since",
 ]);
 

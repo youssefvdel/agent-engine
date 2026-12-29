@@ -563,7 +563,16 @@ export async function handleSimpleRoleCommand(
   if (category === "explore" && action === "finish") {
     verifyFlags(
       p,
-      ["task", "summary", "summary-file", "if-version", "session", "key"],
+      [
+        "task",
+        "summary",
+        "summary-file",
+        "next-step",
+        "next-step-file",
+        "if-version",
+        "session",
+        "key",
+      ],
       [2, 3],
     );
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
@@ -575,6 +584,15 @@ export async function handleSimpleRoleCommand(
       "research summary",
       MAX_SUMMARY_LENGTH,
     );
+    const nextStep =
+      p.flags.has("next-step") || p.flags.has("next-step-file")
+        ? resolveTextInput(
+            p.flags.get("next-step"),
+            p.flags.get("next-step-file"),
+            "next-step",
+            2000,
+          )
+        : undefined;
     const key = p.flags.get("key");
     const r = engine.researchSubmit({
       task: taskId,
@@ -582,6 +600,7 @@ export async function handleSimpleRoleCommand(
       expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
       session,
       ...(key === undefined ? {} : { key }),
+      ...(nextStep === undefined ? {} : { nextStep }),
     });
     return withNotice(engine, category, r.outputText, p.flags);
   }
@@ -589,7 +608,16 @@ export async function handleSimpleRoleCommand(
   if (category === "plan" && action === "finish") {
     verifyFlags(
       p,
-      ["task", "summary", "summary-file", "if-version", "session", "key"],
+      [
+        "task",
+        "summary",
+        "summary-file",
+        "next-step",
+        "next-step-file",
+        "if-version",
+        "session",
+        "key",
+      ],
       [2, 3],
     );
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
@@ -601,6 +629,15 @@ export async function handleSimpleRoleCommand(
       "plan summary",
       MAX_SUMMARY_LENGTH,
     );
+    const nextStep =
+      p.flags.has("next-step") || p.flags.has("next-step-file")
+        ? resolveTextInput(
+            p.flags.get("next-step"),
+            p.flags.get("next-step-file"),
+            "next-step",
+            2000,
+          )
+        : undefined;
     const key = p.flags.get("key");
     const r = engine.planSubmit({
       task: taskId,
@@ -608,6 +645,7 @@ export async function handleSimpleRoleCommand(
       expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
       session,
       ...(key === undefined ? {} : { key }),
+      ...(nextStep === undefined ? {} : { nextStep }),
     });
     return withNotice(engine, category, r.outputText, p.flags);
   }
@@ -620,6 +658,8 @@ export async function handleSimpleRoleCommand(
         "task",
         "summary",
         "summary-file",
+        "next-step",
+        "next-step-file",
         "if-version",
         "worktree",
         "session",
@@ -648,6 +688,15 @@ export async function handleSimpleRoleCommand(
       "work summary",
       MAX_SUMMARY_LENGTH,
     );
+    const nextStep =
+      p.flags.has("next-step") || p.flags.has("next-step-file")
+        ? resolveTextInput(
+            p.flags.get("next-step"),
+            p.flags.get("next-step-file"),
+            "next-step",
+            2000,
+          )
+        : undefined;
     const worktree = p.flags.get("worktree");
     const key = p.flags.get("key");
     const evidencePaths = p.flags.has("evidence")
@@ -669,6 +718,7 @@ export async function handleSimpleRoleCommand(
       ...(worktree === undefined ? {} : { worktree }),
       ...(key === undefined ? {} : { key }),
       ...(evidencePaths === undefined ? {} : { evidencePaths }),
+      ...(nextStep === undefined ? {} : { nextStep }),
     });
     if (submitted.replayed && submitted.task.stage !== "verifying") {
       return withNotice(engine, category, submitted.outputText, p.flags);

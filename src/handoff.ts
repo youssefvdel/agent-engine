@@ -324,6 +324,7 @@ export type BriefPayload = {
   latestWork: {
     id: string;
     summary: string;
+    nextStep: string | null;
     commitOid: string | null;
     changedFiles: string[];
     evidence: Array<{ path: string; sha256: string; byteSize: number }>;
@@ -452,6 +453,7 @@ export function buildBrief(
       .get(task.current_work_id);
     if (art) {
       let fullSummary = art.summary;
+      let nextStep: string | null = null;
       let commitOid: string | null = null;
       let changedFiles: string[] = [];
       const evidence: Array<{
@@ -462,11 +464,13 @@ export function buildBrief(
       try {
         const body = JSON.parse(art.body_json) as {
           summary?: unknown;
+          nextStep?: unknown;
           commitOid?: unknown;
           changedFiles?: unknown;
           evidence?: unknown;
         };
         if (typeof body.summary === "string") fullSummary = body.summary;
+        if (typeof body.nextStep === "string") nextStep = body.nextStep;
         if (typeof body.commitOid === "string") commitOid = body.commitOid;
         if (Array.isArray(body.changedFiles)) {
           changedFiles = body.changedFiles.filter(
@@ -496,6 +500,7 @@ export function buildBrief(
       latestWork = {
         id: art.id,
         summary: fullSummary,
+        nextStep,
         commitOid,
         changedFiles,
         evidence,
@@ -624,6 +629,9 @@ export function formatBriefText(b: BriefPayload): string {
       .join(" ");
     head.push(`WORK ${meta}`);
     head.push(`SUMMARY ${preview(b.latestWork.summary, BRIEF_SUMMARY_CHARS)}`);
+    if (b.latestWork.nextStep) {
+      head.push(`NEXT_STEP ${preview(b.latestWork.nextStep, 2000)}`);
+    }
     for (const ev of b.latestWork.evidence.slice(0, 4)) {
       head.push(
         `EVIDENCE ${ev.path} sha=${ev.sha256.slice(0, 12)} bytes=${ev.byteSize}`,

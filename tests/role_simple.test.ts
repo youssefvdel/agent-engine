@@ -2251,3 +2251,72 @@ test("bk brief on unassigned session shows open stage role and NEXT (read-only) 
   expect(briefOther).toContain("role=observer");
   expect(briefOther).toContain("WAIT for builder");
 });
+
+test("#12: --next-step and --next-step-file stored in body_json, surfaced in brief/show/export/import", async () => {
+  const f = makeFixture();
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Next step field",
+      "--goal",
+      "Make brief self-contained with next slice proposal",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  const nextStepFile = join(f.root, "next-step.md");
+  writeFileSync(
+    nextStepFile,
+    "Slice 448: wire descriptor table and run targeted unit tests.\n",
+  );
+  const bFin = await dispatchAsync(
+    [
+      "build",
+      "finish",
+      taskId,
+      "--summary",
+      "Decoded table layout",
+      "--next-step-file",
+      nextStepFile,
+      "--session",
+      sBuild,
+    ],
+    f.home,
+  );
+  const workId = /work=(W-[A-Za-z0-9]+)/.exec(bFin)![1]!;
+
+  const brief = await dispatchAsync(
+    ["brief", taskId, "--session", sBuild],
+    f.home,
+  );
+  expect(brief.split("\n").length).toBeLessThanOrEqual(40);
+  expect(brief).toContain(
+    "NEXT_STEP Slice 448: wire descriptor table and run targeted unit tests.",
+  );
+  expect(await dispatchAsync(["show", workId], f.home)).toContain(
+    "NEXT_STEP Slice 448: wire descriptor table and run targeted unit tests.",
+  );
+  expect(await dispatchAsync(["show", taskId], f.home)).toContain(
+    "NEXT_STEP Slice 448: wire descriptor table and run targeted unit tests.",
+  );
+
+  // Survives export/import verbatim via body_json
+  const bundlePath = join(f.root, "next-step-bundle.json");
+  await dispatchAsync(["export", taskId, "--out", bundlePath], f.home);
+  const home2 = join(f.root, "home-next-step");
+  await dispatchAsync(["init"], home2);
+  await dispatchAsync(["import", bundlePath], home2);
+  expect(await dispatchAsync(["show", workId], home2)).toContain(
+    "NEXT_STEP Slice 448: wire descriptor table and run targeted unit tests.",
+  );
+});

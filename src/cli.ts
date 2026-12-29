@@ -167,7 +167,7 @@ function dispatchCore(
   }
   if (group === "version" && !action) {
     verifyFlags(p, [], 1);
-    return `bk v0.1.1 schema=${SCHEMA_VERSION}`;
+    return `bk v0.1.2 schema=${SCHEMA_VERSION}`;
   }
   if (group === "web" && !action) {
     throw new BitDeskError("INTERNAL", "Use dispatchAsync for web", 9);
@@ -616,6 +616,25 @@ function dispatchCore(
           `TITLE ${sanitizeMultiline(r.title)}`,
           `GOAL ${sanitizeMultiline(r.goal)}`,
         ];
+        if (r.current_work_id) {
+          const wRow = engine.store.db
+            .query<{ body_json: string }, [string]>(
+              "SELECT body_json FROM artifacts WHERE id=?",
+            )
+            .get(r.current_work_id);
+          if (wRow) {
+            try {
+              const body = JSON.parse(wRow.body_json) as {
+                nextStep?: unknown;
+              };
+              if (typeof body.nextStep === "string" && body.nextStep.trim()) {
+                lines.push(`NEXT_STEP ${sanitizeMultiline(body.nextStep)}`);
+              }
+            } catch {
+              // Ignore malformed legacy body_json.
+            }
+          }
+        }
         if (checks.length > 0) {
           const passed = checks.filter(
             (c) => c.latestRun?.status === "passed",
@@ -651,6 +670,9 @@ function dispatchCore(
             `RESEARCH ${r.artifact.id} rev=${r.artifact.revision} task=${r.artifact.task_id} contract=${r.artifact.contract_id}`,
           );
           lines.push(`SUMMARY ${sanitizeMultiline(r.summary)}`);
+          if (r.nextStep) {
+            lines.push(`NEXT_STEP ${sanitizeMultiline(r.nextStep)}`);
+          }
         }
         lines.push(`ITEMS ${r.items.length}`);
         for (const item of r.items) {
@@ -690,12 +712,17 @@ function dispatchCore(
           );
         }
         let planSummary = plan.plan.summary;
+        let planNextStep: string | null = null;
         try {
           const parsedBody = JSON.parse(plan.plan.body_json) as {
             summary?: unknown;
+            nextStep?: unknown;
           };
           if (typeof parsedBody.summary === "string") {
             planSummary = parsedBody.summary;
+          }
+          if (typeof parsedBody.nextStep === "string") {
+            planNextStep = parsedBody.nextStep;
           }
         } catch {
           // Fallback to column summary.
@@ -704,6 +731,9 @@ function dispatchCore(
           `STEPS ${plan.steps.length} REQS ${plan.coveredReqs.join(",") || "-"}`,
           `SUMMARY ${sanitizeMultiline(planSummary)}`,
         );
+        if (planNextStep) {
+          lines.push(`NEXT_STEP ${sanitizeMultiline(planNextStep)}`);
+        }
         for (const s of plan.steps) {
           lines.push(
             `STEP ${s.key} order=${s.order} reqs=${s.reqKeys.join(",") || "-"} title=${sanitizeMultiline(s.title)}`,
@@ -719,6 +749,7 @@ function dispatchCore(
         });
         const workFindings = collectFindings(engine.store, targetId).items;
         let workSummary = r.artifact.summary;
+        let workNextStep: string | null = null;
         let bodyCommit: string | null = null;
         let bodyFiles: string[] = [];
         const bodyEvidence: Array<{
@@ -729,11 +760,13 @@ function dispatchCore(
         try {
           const body = JSON.parse(r.artifact.body_json) as {
             summary?: unknown;
+            nextStep?: unknown;
             commitOid?: unknown;
             changedFiles?: unknown;
             evidence?: unknown;
           };
           if (typeof body.summary === "string") workSummary = body.summary;
+          if (typeof body.nextStep === "string") workNextStep = body.nextStep;
           if (typeof body.commitOid === "string") bodyCommit = body.commitOid;
           if (Array.isArray(body.changedFiles)) {
             bodyFiles = body.changedFiles.filter(
@@ -761,6 +794,9 @@ function dispatchCore(
           `OPEN_FINDINGS ${r.openFindings}`,
           `SUMMARY ${sanitizeMultiline(workSummary)}`,
         ];
+        if (workNextStep) {
+          lines.push(`NEXT_STEP ${sanitizeMultiline(workNextStep)}`);
+        }
         if (bodyCommit) lines.push(`COMMIT ${bodyCommit}`);
         lines.push(
           `FILES ${bodyFiles.length > 0 ? bodyFiles.join(", ") : "-"}`,
