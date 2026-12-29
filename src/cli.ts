@@ -33,7 +33,11 @@ import {
   roleCategoryToInternal,
   roleInboxNotice,
 } from "./role_queues.ts";
-import { handleSimpleRoleAdd, handleSimpleRoleCommand } from "./role_simple.ts";
+import {
+  handleSimpleRoleAdd,
+  handleSimpleRoleCommand,
+  handleSimpleRoleEdit,
+} from "./role_simple.ts";
 import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
 import { startWebServer } from "./web_server.ts";
 
@@ -96,6 +100,7 @@ function dispatchCore(
       action === "help" ||
       action === "inbox" ||
       action === "add" ||
+      action === "edit" ||
       p.bools.has("help")
     ) {
       if (!action || action === "help" || p.bools.has("help")) {
@@ -108,6 +113,10 @@ function dispatchCore(
         if (action === "add") {
           const added = handleSimpleRoleAdd(group, p, engine);
           if (added !== null) return added;
+        }
+        if (action === "edit") {
+          const edited = handleSimpleRoleEdit(group, p, engine);
+          if (edited !== null) return edited;
         }
         const direct = handleRoleDirect(group, action, p, engine);
         if (direct !== null) return direct;
@@ -857,7 +866,7 @@ async function dispatchAsyncCore(
     !skipRoleRewrite &&
     group &&
     isRoleCategory(group) &&
-    (action === "add" || action === "finish")
+    (action === "add" || action === "edit" || action === "finish")
   ) {
     const home = envHome ?? p.flags.get("home");
     const store = new Store(home === undefined ? {} : { home });

@@ -1,12 +1,12 @@
 export const TOP_HELP = `bk (bitdesk) v0.0.1 — minimal task desk for AI agents
 usage: bk <role|command> [<args>] [--help]
 
-Roles (every role uses: inbox · add · finish):
+Roles (every role uses: inbox · add · edit · finish):
   lead     start | inbox | finish (seal or deliver) | task | contract | project
-  explore  inbox | add (--text, --- for batch) | finish (-> plan)
-  plan     inbox | add (--text, --- for batch) | finish (-> review)
+  explore  inbox | add | edit | finish (-> plan)
+  plan     inbox | add | edit | finish (-> review)
   build    inbox | finish (submit + run checks) | check
-  review   inbox | add (finding) | resolve | finish (--approve|--reject) | show
+  review   inbox | add | edit | resolve | finish (--approve|--reject) | show
 
 Core:
   next [TASK]    Show your single next action

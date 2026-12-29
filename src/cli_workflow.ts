@@ -285,6 +285,48 @@ function handleContract(
     });
     return `OK draft=${r.id} version=${r.version}`;
   }
+  if (action === "req" && sub === "edit") {
+    verifyFlags(
+      p,
+      [
+        "task",
+        "session",
+        "key",
+        "title",
+        "text",
+        "old",
+        "new",
+        "optional",
+        "if-draft-version",
+      ],
+      [3, 4],
+    );
+    usage(taskArg !== undefined, "Missing task ID");
+    const key = getFlag(p.flags, "key");
+    const title = p.flags.get("title");
+    const text = p.flags.get("text");
+    const oldText = p.flags.get("old");
+    const newText = p.flags.get("new");
+    const r = engine.editContractRequirement({
+      task: taskArg,
+      session: actorSession(p.flags),
+      key,
+      ...(title === undefined ? {} : { title }),
+      ...(text === undefined ? {} : { text }),
+      ...(oldText === undefined ? {} : { oldText }),
+      ...(newText === undefined ? {} : { newText }),
+      ...(p.bools.has("optional") ? { mandatory: false } : {}),
+      ...(p.flags.has("if-draft-version")
+        ? {
+            expectedDraftVersion: nonnegativeInteger(
+              getFlag(p.flags, "if-draft-version"),
+              "if-draft-version",
+            ),
+          }
+        : {}),
+    });
+    return `OK edited key=${key} draft=${r.id} version=${r.version}`;
+  }
   if (action === "check" && sub === "add") {
     verifyFlags(
       p,
@@ -369,6 +411,61 @@ function handleContract(
         : {}),
     });
     return `OK draft=${r.id} version=${r.version}`;
+  }
+  if (action === "check" && sub === "edit") {
+    verifyFlags(
+      p,
+      [
+        "task",
+        "session",
+        "key",
+        "title",
+        "reqs",
+        "cwd",
+        "timeout",
+        "optional",
+        "if-draft-version",
+      ],
+      [3, 4],
+      true,
+    );
+    usage(taskArg !== undefined, "Missing task ID");
+    const key = getFlag(p.flags, "key");
+    const title = p.flags.get("title");
+    const reqKeys = p.flags.has("reqs")
+      ? getFlag(p.flags, "reqs")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+    const r = engine.editContractCheck({
+      task: taskArg,
+      session: actorSession(p.flags),
+      key,
+      ...(title === undefined ? {} : { title }),
+      ...(p.passthrough.length > 0 ? { argv: p.passthrough } : {}),
+      ...(reqKeys === undefined ? {} : { reqKeys }),
+      ...(p.flags.has("cwd") ? { cwd: getFlag(p.flags, "cwd") } : {}),
+      ...(p.flags.has("timeout")
+        ? {
+            timeoutSec: nonnegativeInteger(
+              getFlag(p.flags, "timeout"),
+              "timeout",
+              600,
+            ),
+          }
+        : {}),
+      ...(p.bools.has("optional") ? { mandatory: false } : {}),
+      ...(p.flags.has("if-draft-version")
+        ? {
+            expectedDraftVersion: nonnegativeInteger(
+              getFlag(p.flags, "if-draft-version"),
+              "if-draft-version",
+            ),
+          }
+        : {}),
+    });
+    return `OK edited key=${key} draft=${r.id} version=${r.version}`;
   }
   return null;
 }

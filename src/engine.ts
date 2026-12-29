@@ -8,6 +8,8 @@ import {
   addContractCheck as addContractCheckOp,
   addContractRequirement as addContractRequirementOp,
   contractSummary as contractSummaryOp,
+  editContractCheck as editContractCheckOp,
+  editContractRequirement as editContractRequirementOp,
   removeContractCheck as removeContractCheckOp,
   removeContractRequirement as removeContractRequirementOp,
   sealContract as sealContractOp,
@@ -28,9 +30,11 @@ import {
   getTaskNextContext,
   planShow,
   planStepAdd,
+  planStepEdit,
   planStepList,
   planSubmit,
   researchAdd,
+  researchEdit,
   researchSubmit,
   reviewFindingResolve,
   type PlanSubmitResult,
@@ -68,6 +72,7 @@ import {
   getTaskPatchNextContext,
   reviewApprove,
   reviewFindingAdd,
+  reviewFindingEdit,
   reviewReject,
   reviewShow,
   workSubmit,
@@ -1502,6 +1507,18 @@ export class Engine {
     return reviewFindingAdd(this.store, input);
   }
 
+  reviewFindingEdit(input: {
+    findingId: string;
+    severity?: string;
+    reqKey?: string;
+    text?: string;
+    oldText?: string;
+    newText?: string;
+    session: string;
+  }): ReviewDraftFindingRow {
+    return reviewFindingEdit(this.store, input);
+  }
+
   reviewApprove(input: {
     artifactId: string;
     note: string;
@@ -1549,6 +1566,61 @@ export class Engine {
     session: string;
   }): ResearchDraftRow {
     return researchAdd(this.store, input);
+  }
+
+  researchEdit(input: {
+    task: string;
+    key: string;
+    source?: string;
+    text?: string;
+    oldText?: string;
+    newText?: string;
+    reqKey?: string;
+    session: string;
+  }): ResearchDraftRow {
+    return researchEdit(this.store, input);
+  }
+
+  planStepEdit(input: {
+    task: string;
+    key: string;
+    title?: string;
+    text?: string;
+    oldText?: string;
+    newText?: string;
+    reqKeys?: string[];
+    session: string;
+  }): PlanDraftRow {
+    return planStepEdit(this.store, input);
+  }
+
+  editContractRequirement(input: {
+    task: string;
+    session: string;
+    key: string;
+    title?: string;
+    text?: string;
+    oldText?: string;
+    newText?: string;
+    mandatory?: boolean;
+    expectedDraftVersion?: number;
+  }): ContractDraftRow {
+    return editContractRequirementOp(this.store, input);
+  }
+
+  editContractCheck(input: {
+    task: string;
+    session: string;
+    key: string;
+    title?: string;
+    argv?: string[];
+    cwd?: string;
+    timeoutSec?: number;
+    mandatory?: boolean;
+    reqKeys?: string[];
+    expectedDraftVersion?: number;
+  }): ContractDraftRow {
+    return editContractCheckOp(this.store, input);
   }
 
   researchSubmit(input: {

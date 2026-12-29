@@ -51,17 +51,19 @@ export function roleHelp(category: RoleCategory): string {
   inbox [--project ID]
   finish [TASK] [--kind merge|handoff|deploy] [--ref REF] [--note N]  (seals draft or delivers verified)
   task (new | list | assign | revoke | pause | resume | cancel)
-  contract (start | show | req add|remove | check add|remove)
+  contract (start | show | req add|edit|remove | check add|edit|remove)
   project (add | list)`;
     case "explore":
       return `bk explore <command> (researches codebase before planning)
   inbox [--project ID]
   add [TASK] [--source S] [--req R] --text TEXT [--session ID]  (separate multiple items with ---)
+  edit <KEY> [--source S] [--req R] (--text NEW | --old OLD --new NEW) [--session ID]
   finish [TASK] --summary S [--session ID]  (hands off to plan)`;
     case "plan":
       return `bk plan <command> (turns research into steps)
   inbox [--project ID]
   add [TASK] [--title T] [--reqs K1,K2] --text TEXT [--session ID]  (separate multiple items with ---)
+  edit <KEY> [--title T] [--reqs K1,K2] (--text NEW | --old OLD --new NEW) [--session ID]
   finish [TASK] --summary S [--session ID]  (hands off to review)`;
     case "build":
       return `bk build <command> (commits work & runs checks)
@@ -73,6 +75,7 @@ export function roleHelp(category: RoleCategory): string {
   inbox [--project ID]
   show <PL-*|W-*> [--session ID]
   add [ID] [--severity blocker|major|minor] --text TEXT [--session ID]  (separate multiple items with ---)
+  edit <RF-ID> [--severity S] [--req R] (--text NEW | --old OLD --new NEW) [--session ID]
   resolve --finding F-... --artifact ID --resolution fixed|wontfix --text D [--session ID]
   finish [ID] (--approve | --reject) --note N --session ID`;
   }
@@ -143,7 +146,7 @@ export function rewriteRoleArgs(args: string[]): {
   const rest = [...prefix, ...args.slice(idx + 2)];
   if (!group || !isRoleCategory(group) || !action) return null;
   if (action === "inbox" || action === "help") return null;
-  if (action === "add" || action === "finish") return null;
+  if (action === "add" || action === "edit" || action === "finish") return null;
 
   const twoKey = `${group}:${action}`;
   const threeKey = sub ? `${group}:${action}:${sub}` : "";

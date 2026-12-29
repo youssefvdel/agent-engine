@@ -17,7 +17,10 @@ Check token expiry with 30s skew in src/auth.ts.
 title: Add refresh tests
 Cover near-expiry refresh in tests/auth.test.ts."
 
-# 3. Hand off to judge (plan_review)
+# 3. Edit an existing step in place (before finish)
+bk plan edit S1 --old "old text" --new "new text"   # or --title/--reqs/--text
+
+# 4. Hand off to judge (plan_review)
 bk plan finish --summary "Two-step expiry fix and test plan"
 ```
 

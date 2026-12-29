@@ -39,6 +39,7 @@ import {
   touchSession,
 } from "./workflow_common.ts";
 import {
+  applyTextEdit,
   deliveryKind,
   identifier,
   keyName,
@@ -715,6 +716,94 @@ export function reviewFindingAdd(
         "SELECT * FROM review_draft_findings WHERE id=?",
       )
       .get(findingId)!;
+  });
+}
+
+export function reviewFindingEdit(
+  store: Store,
+  input: {
+    findingId: string;
+    severity?: string;
+    reqKey?: string;
+    text?: string;
+    oldText?: string;
+    newText?: string;
+    session: string;
+  },
+): ReviewDraftFindingRow {
+  const fid = identifier(input.findingId, "finding");
+  const sessionId = identifier(input.session, "session");
+  return store.write(() => {
+    const session = getSessionChecked(store, sessionId);
+    const row = store.db
+      .query<ReviewDraftFindingRow, [string]>(
+        "SELECT * FROM review_draft_findings WHERE id=?",
+      )
+      .get(fid);
+    ensure(row, "NOT_FOUND", `Staged finding ${fid} not found`, 3);
+    ensure(
+      row.status === "open",
+      "WRONG_STAGE",
+      `Cannot edit ${row.status} finding ${fid}`,
+      4,
+    );
+    ensure(
+      row.reviewer_session_id === session.id,
+      "ROLE_DENIED",
+      `Finding ${fid} belongs to another session`,
+      6,
+    );
+    const task = getTaskChecked(store, row.task_id);
+    requireActiveRole(store, task.id, session.id, "judge");
+    const nextSev =
+      input.severity === undefined ? row.severity : severity(input.severity);
+    const nextDesc = applyTextEdit(
+      row.description,
+      {
+        ...(input.text === undefined ? {} : { text: input.text }),
+        ...(input.oldText === undefined ? {} : { oldText: input.oldText }),
+        ...(input.newText === undefined ? {} : { newText: input.newText }),
+      },
+      `finding ${fid}`,
+      4000,
+    );
+    let nextReqId = row.requirement_id;
+    if (input.reqKey !== undefined) {
+      const rk = keyName(input.reqKey, "requirement key");
+      ensure(
+        task.current_contract_id !== null,
+        "WRONG_STAGE",
+        "Task has no sealed contract",
+        4,
+      );
+      const req = store.db
+        .query<RequirementRow, [string, string]>(
+          "SELECT * FROM requirements WHERE contract_id=? AND req_key=?",
+        )
+        .get(task.current_contract_id, rk);
+      ensure(req, "NOT_FOUND", `Requirement ${rk} not found in contract`, 3);
+      nextReqId = req.id;
+    }
+    const stamp = utc();
+    store.db
+      .query(
+        "UPDATE review_draft_findings SET severity=?, requirement_id=?, description=? WHERE id=?",
+      )
+      .run(nextSev, nextReqId, nextDesc, fid);
+    touchSession(store, session.id, stamp);
+    appendEvent(
+      store,
+      task.id,
+      session.id,
+      "review.finding_edited",
+      { findingId: fid, severity: nextSev },
+      stamp,
+    );
+    return store.db
+      .query<ReviewDraftFindingRow, [string]>(
+        "SELECT * FROM review_draft_findings WHERE id=?",
+      )
+      .get(fid)!;
   });
 }
 

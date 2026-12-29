@@ -12,6 +12,7 @@ import type {
   TaskRow,
 } from "./model.ts";
 import {
+  applyTextEdit,
   checkArgv,
   identifier,
   keyName,
@@ -795,4 +796,206 @@ export function contractSummary(
     }
   }
   return { mode: "none" };
+}
+
+export function editContractRequirement(
+  store: Store,
+  input: {
+    task: string;
+    session: string;
+    key: string;
+    title?: string;
+    text?: string;
+    oldText?: string;
+    newText?: string;
+    mandatory?: boolean;
+    expectedDraftVersion?: number;
+  },
+): ContractDraftRow {
+  const taskId = identifier(input.task, "task");
+  const sessionId = identifier(input.session, "session");
+  const reqKey = keyName(input.key, "requirement key");
+  return store.write(() => {
+    const session = requireContractEditor(store, taskId, sessionId);
+    const task = getTaskChecked(store, taskId);
+    ensure(
+      !TERMINAL_STAGES.has(task.stage),
+      "WRONG_STAGE",
+      "Task is terminal",
+      4,
+    );
+    const draft = requireEditableDraft(
+      store,
+      task.id,
+      input.expectedDraftVersion,
+    );
+    const row = store.db
+      .query<ContractDraftReqRow, [string, string]>(
+        "SELECT * FROM contract_draft_reqs WHERE draft_id=? AND req_key=?",
+      )
+      .get(draft.id, reqKey);
+    ensure(
+      row,
+      "NOT_FOUND",
+      `Requirement ${reqKey} not found in draft ${draft.id}`,
+      3,
+    );
+    const nextTitle =
+      input.title === undefined
+        ? row.title
+        : nonempty(input.title, "requirement title", 200);
+    const nextDetail = applyTextEdit(
+      row.detail,
+      {
+        ...(input.text === undefined ? {} : { text: input.text }),
+        ...(input.oldText === undefined ? {} : { oldText: input.oldText }),
+        ...(input.newText === undefined ? {} : { newText: input.newText }),
+      },
+      `requirement ${reqKey}`,
+      4000,
+    );
+    const nextMandatory =
+      input.mandatory === undefined ? row.mandatory : input.mandatory ? 1 : 0;
+    const stamp = utc();
+    store.db
+      .query(
+        "UPDATE contract_draft_reqs SET title=?, detail=?, mandatory=? WHERE draft_id=? AND req_key=?",
+      )
+      .run(nextTitle, nextDetail, nextMandatory, draft.id, reqKey);
+    store.db
+      .query(
+        "UPDATE contract_drafts SET version=version+1, updated_at=? WHERE id=?",
+      )
+      .run(stamp, draft.id);
+    touchSession(store, session.id, stamp);
+    appendEvent(
+      store,
+      task.id,
+      session.id,
+      "contract.req_edited",
+      { draftId: draft.id, reqKey },
+      stamp,
+    );
+    return store.db
+      .query<ContractDraftRow, [string]>(
+        "SELECT * FROM contract_drafts WHERE id=?",
+      )
+      .get(draft.id)!;
+  });
+}
+
+export function editContractCheck(
+  store: Store,
+  input: {
+    task: string;
+    session: string;
+    key: string;
+    title?: string;
+    argv?: string[];
+    cwd?: string;
+    timeoutSec?: number;
+    mandatory?: boolean;
+    reqKeys?: string[];
+    expectedDraftVersion?: number;
+  },
+): ContractDraftRow {
+  const taskId = identifier(input.task, "task");
+  const sessionId = identifier(input.session, "session");
+  const checkKey = keyName(input.key, "check key");
+  return store.write(() => {
+    const session = requireContractEditor(store, taskId, sessionId);
+    const task = getTaskChecked(store, taskId);
+    ensure(
+      !TERMINAL_STAGES.has(task.stage),
+      "WRONG_STAGE",
+      "Task is terminal",
+      4,
+    );
+    const draft = requireEditableDraft(
+      store,
+      task.id,
+      input.expectedDraftVersion,
+    );
+    const row = store.db
+      .query<ContractDraftCheckRow, [string, string]>(
+        "SELECT * FROM contract_draft_checks WHERE draft_id=? AND check_key=?",
+      )
+      .get(draft.id, checkKey);
+    ensure(
+      row,
+      "NOT_FOUND",
+      `Check ${checkKey} not found in draft ${draft.id}`,
+      3,
+    );
+    const nextTitle =
+      input.title === undefined
+        ? row.title
+        : nonempty(input.title, "check title", 200);
+    const nextArgvJson =
+      input.argv && input.argv.length > 0
+        ? JSON.stringify(checkArgv(input.argv))
+        : row.argv_json;
+    const nextCwd =
+      input.cwd === undefined ? row.cwd_rel : relativeCwd(input.cwd);
+    const nextTimeout =
+      input.timeoutSec === undefined
+        ? row.timeout_sec
+        : Math.max(1, nonnegativeInteger(input.timeoutSec, "timeout", 600));
+    const nextMandatory =
+      input.mandatory === undefined ? row.mandatory : input.mandatory ? 1 : 0;
+    let nextReqKeysJson = row.req_keys_json;
+    if (input.reqKeys !== undefined) {
+      const normalized = Array.from(
+        new Set(input.reqKeys.map((k) => keyName(k, "requirement key"))),
+      ).sort();
+      for (const rk of normalized) {
+        const req = store.db
+          .query<{ req_key: string }, [string, string]>(
+            "SELECT req_key FROM contract_draft_reqs WHERE draft_id=? AND req_key=?",
+          )
+          .get(draft.id, rk);
+        ensure(
+          req,
+          "NOT_FOUND",
+          `Requirement ${rk} not found in draft ${draft.id}`,
+          3,
+        );
+      }
+      nextReqKeysJson = JSON.stringify(normalized);
+    }
+    const stamp = utc();
+    store.db
+      .query(
+        "UPDATE contract_draft_checks SET title=?, argv_json=?, cwd_rel=?, timeout_sec=?, mandatory=?, req_keys_json=? WHERE draft_id=? AND check_key=?",
+      )
+      .run(
+        nextTitle,
+        nextArgvJson,
+        nextCwd,
+        nextTimeout,
+        nextMandatory,
+        nextReqKeysJson,
+        draft.id,
+        checkKey,
+      );
+    store.db
+      .query(
+        "UPDATE contract_drafts SET version=version+1, updated_at=? WHERE id=?",
+      )
+      .run(stamp, draft.id);
+    touchSession(store, session.id, stamp);
+    appendEvent(
+      store,
+      task.id,
+      session.id,
+      "contract.check_edited",
+      { draftId: draft.id, checkKey },
+      stamp,
+    );
+    return store.db
+      .query<ContractDraftRow, [string]>(
+        "SELECT * FROM contract_drafts WHERE id=?",
+      )
+      .get(draft.id)!;
+  });
 }

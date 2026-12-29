@@ -19,7 +19,10 @@ bk review add --text "severity: major
 req: REQ-1
 Missing null check when token header is empty."
 
-# 4. Approve (minor findings allowed) OR reject (blocker/major findings required)
+# 4. Edit an open finding in place (before finish)
+bk review edit <RF-ID> --old "old text" --new "new text"   # or --severity/--text
+
+# 5. Approve (minor findings allowed) OR reject (blocker/major findings required)
 bk review finish --approve --note "Checks pass and diff matches REQ-1"
 bk review finish --reject --note "Fix empty-header crash before approving"
 ```

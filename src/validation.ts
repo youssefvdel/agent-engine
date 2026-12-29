@@ -353,3 +353,63 @@ export function resolveTextInput(
   }
   return nonempty(text, label, maxChars);
 }
+
+/**
+ * Applies either a full replacement (`text`) or an OpenCode-style exact
+ * unique substring replacement (`old` -> `new`). Returns `current` unchanged
+ * when no text-edit flags are supplied (e.g. metadata-only edits).
+ */
+export function applyTextEdit(
+  current: string,
+  input: { text?: string; oldText?: string; newText?: string },
+  label: string,
+  maxChars = 4000,
+): string {
+  const hasText = input.text !== undefined;
+  const hasOld = input.oldText !== undefined;
+  const hasNew = input.newText !== undefined;
+  if (hasText && (hasOld || hasNew)) {
+    throw new BitDeskError(
+      "USAGE",
+      `Use either --text or --old/--new for ${label}, not both`,
+      2,
+    );
+  }
+  if (hasOld !== hasNew) {
+    throw new BitDeskError(
+      "USAGE",
+      `Pass both --old and --new to edit ${label}`,
+      2,
+    );
+  }
+  if (hasText) {
+    return nonempty(input.text, label, maxChars);
+  }
+  if (hasOld && hasNew) {
+    const needle = input.oldText!;
+    if (needle.length === 0) {
+      throw new BitDeskError("USAGE", "--old must not be empty", 2);
+    }
+    const first = current.indexOf(needle);
+    if (first === -1) {
+      throw new BitDeskError(
+        "INVALID_INPUT",
+        `--old text not found in ${label}`,
+        2,
+      );
+    }
+    if (current.indexOf(needle, first + needle.length) !== -1) {
+      throw new BitDeskError(
+        "INVALID_INPUT",
+        `--old text matches multiple locations in ${label}; provide more context`,
+        2,
+      );
+    }
+    const updated =
+      current.slice(0, first) +
+      input.newText! +
+      current.slice(first + needle.length);
+    return nonempty(updated, label, maxChars);
+  }
+  return current;
+}

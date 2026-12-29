@@ -28,6 +28,7 @@ import {
   touchSession,
 } from "./workflow_common.ts";
 import {
+  applyTextEdit,
   identifier,
   keyName,
   nonempty,
@@ -1307,4 +1308,207 @@ export function getTaskNextContext(
     unresolvedWorkFindings,
     unresolvedPlanFindings,
   };
+}
+
+export function researchEdit(
+  store: Store,
+  input: {
+    task: string;
+    key: string;
+    source?: string;
+    text?: string;
+    oldText?: string;
+    newText?: string;
+    reqKey?: string;
+    session: string;
+  },
+): ResearchDraftRow {
+  const taskId = identifier(input.task, "task");
+  const sessionId = identifier(input.session, "session");
+  const itemKey = keyName(input.key, "research item key");
+  return store.write(() => {
+    const session = getSessionChecked(store, sessionId);
+    const task = getTaskChecked(store, taskId);
+    if (session.id !== OPERATOR_SESSION) {
+      requireActiveRole(store, task.id, session.id, "explorer");
+    }
+    ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+    ensure(
+      task.stage === "researching",
+      "WRONG_STAGE",
+      `Cannot edit research in stage ${task.stage}`,
+      4,
+    );
+    const draft = findActiveResearchDraft(store, task.id);
+    ensure(
+      draft,
+      "NOT_FOUND",
+      `No active research draft for task ${task.id}`,
+      3,
+    );
+    const row = store.db
+      .query<ResearchDraftItemRow, [string, string]>(
+        "SELECT * FROM research_draft_items WHERE draft_id=? AND item_key=?",
+      )
+      .get(draft.id, itemKey);
+    ensure(
+      row,
+      "NOT_FOUND",
+      `Research item ${itemKey} not found in draft ${draft.id}`,
+      3,
+    );
+    const nextSource =
+      input.source === undefined
+        ? row.source
+        : nonempty(input.source, "research source", 500);
+    const nextSummary = applyTextEdit(
+      row.summary,
+      {
+        ...(input.text === undefined ? {} : { text: input.text }),
+        ...(input.oldText === undefined ? {} : { oldText: input.oldText }),
+        ...(input.newText === undefined ? {} : { newText: input.newText }),
+      },
+      `research item ${itemKey}`,
+      4000,
+    );
+    let nextReqKey = row.req_key;
+    if (input.reqKey !== undefined) {
+      const rk = keyName(input.reqKey, "requirement key");
+      ensure(
+        task.current_contract_id !== null,
+        "WRONG_STAGE",
+        "Task has no sealed contract",
+        4,
+      );
+      const req = store.db
+        .query<RequirementRow, [string, string]>(
+          "SELECT * FROM requirements WHERE contract_id=? AND req_key=?",
+        )
+        .get(task.current_contract_id, rk);
+      ensure(req, "NOT_FOUND", `Requirement ${rk} not found in contract`, 3);
+      nextReqKey = rk;
+    }
+    const stamp = utc();
+    store.db
+      .query(
+        "UPDATE research_draft_items SET source=?, summary=?, req_key=? WHERE draft_id=? AND item_key=?",
+      )
+      .run(nextSource, nextSummary, nextReqKey, draft.id, itemKey);
+    store.db
+      .query(
+        "UPDATE research_drafts SET version=version+1, updated_at=? WHERE id=?",
+      )
+      .run(stamp, draft.id);
+    touchSession(store, session.id, stamp);
+    appendEvent(
+      store,
+      task.id,
+      session.id,
+      "research.item_edited",
+      { draftId: draft.id, itemKey },
+      stamp,
+    );
+    return findActiveResearchDraft(store, task.id)!;
+  });
+}
+
+export function planStepEdit(
+  store: Store,
+  input: {
+    task: string;
+    key: string;
+    title?: string;
+    text?: string;
+    oldText?: string;
+    newText?: string;
+    reqKeys?: string[];
+    session: string;
+  },
+): PlanDraftRow {
+  const taskId = identifier(input.task, "task");
+  const sessionId = identifier(input.session, "session");
+  const stepKey = keyName(input.key, "plan step key");
+  return store.write(() => {
+    const session = getSessionChecked(store, sessionId);
+    const task = getTaskChecked(store, taskId);
+    if (session.id !== OPERATOR_SESSION) {
+      requireActiveRole(store, task.id, session.id, "planner");
+    }
+    ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+    ensure(
+      task.stage === "planning",
+      "WRONG_STAGE",
+      `Cannot edit plan in stage ${task.stage}`,
+      4,
+    );
+    const draft = findActivePlanDraft(store, task.id);
+    ensure(draft, "NOT_FOUND", `No active plan draft for task ${task.id}`, 3);
+    const row = store.db
+      .query<PlanDraftStepRow, [string, string]>(
+        "SELECT * FROM plan_draft_steps WHERE draft_id=? AND step_key=?",
+      )
+      .get(draft.id, stepKey);
+    ensure(
+      row,
+      "NOT_FOUND",
+      `Plan step ${stepKey} not found in draft ${draft.id}`,
+      3,
+    );
+    const nextTitle =
+      input.title === undefined
+        ? row.title
+        : nonempty(input.title, "plan step title", 200);
+    const nextDetail = applyTextEdit(
+      row.detail,
+      {
+        ...(input.text === undefined ? {} : { text: input.text }),
+        ...(input.oldText === undefined ? {} : { oldText: input.oldText }),
+        ...(input.newText === undefined ? {} : { newText: input.newText }),
+      },
+      `plan step ${stepKey}`,
+      4000,
+    );
+    let nextReqKeysJson = row.req_keys_json;
+    if (input.reqKeys !== undefined) {
+      const normalized = Array.from(
+        new Set(input.reqKeys.map((k) => keyName(k, "requirement key"))),
+      ).sort();
+      ensure(
+        task.current_contract_id !== null,
+        "WRONG_STAGE",
+        "Task has no sealed contract",
+        4,
+      );
+      for (const rk of normalized) {
+        const req = store.db
+          .query<RequirementRow, [string, string]>(
+            "SELECT * FROM requirements WHERE contract_id=? AND req_key=?",
+          )
+          .get(task.current_contract_id, rk);
+        ensure(req, "NOT_FOUND", `Requirement ${rk} not found in contract`, 3);
+      }
+      nextReqKeysJson = JSON.stringify(normalized);
+    }
+    const stamp = utc();
+    store.db
+      .query(
+        "UPDATE plan_draft_steps SET title=?, detail=?, req_keys_json=? WHERE draft_id=? AND step_key=?",
+      )
+      .run(nextTitle, nextDetail, nextReqKeysJson, draft.id, stepKey);
+    store.db
+      .query(
+        "UPDATE plan_drafts SET version=version+1, updated_at=? WHERE id=?",
+      )
+      .run(stamp, draft.id);
+    touchSession(store, session.id, stamp);
+    appendEvent(
+      store,
+      task.id,
+      session.id,
+      "plan.step_edited",
+      { draftId: draft.id, stepKey },
+      stamp,
+    );
+    return findActivePlanDraft(store, task.id)!;
+  });
 }

@@ -17,6 +17,9 @@ Expiry checked without clock skew tolerance.
 source: tests/auth.test.ts
 No test covers refresh within 30s of expiry."
 
-# 3. Hand off to planner
+# 3. Edit an existing finding in place (before finish)
+bk explore edit R1 --old "old text" --new "new text"   # or --text "full replacement"
+
+# 4. Hand off to planner
 bk explore finish --summary "Mapped auth entry points and test gaps"
 ```

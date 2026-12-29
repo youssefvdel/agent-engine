@@ -368,6 +368,121 @@ export function handleSimpleRoleAdd(
   return null;
 }
 
+export function handleSimpleRoleEdit(
+  category: RoleCategory,
+  p: Parsed,
+  engine: Engine,
+): string | null {
+  if (category === "explore") {
+    verifyFlags(
+      p,
+      ["task", "source", "req", "text", "old", "new", "session"],
+      3,
+    );
+    const key = p.words[2]!;
+    const taskId = resolveTaskForRole(
+      engine,
+      category,
+      [p.words[0]!, p.words[1]!],
+      p.flags,
+    );
+    const session = actorSession(p.flags);
+    ensureRoleClaimed(engine, taskId, category, session);
+    const source = p.flags.get("source");
+    const reqKey = p.flags.get("req");
+    const text = p.flags.get("text");
+    const oldText = p.flags.get("old");
+    const newText = p.flags.get("new");
+    const r = engine.researchEdit({
+      task: taskId,
+      key,
+      session,
+      ...(source === undefined ? {} : { source }),
+      ...(reqKey === undefined ? {} : { reqKey }),
+      ...(text === undefined ? {} : { text }),
+      ...(oldText === undefined ? {} : { oldText }),
+      ...(newText === undefined ? {} : { newText }),
+    });
+    return withNotice(
+      engine,
+      category,
+      `OK edited key=${key} draft=${r.id} version=${r.version}`,
+      p.flags,
+    );
+  }
+
+  if (category === "plan") {
+    verifyFlags(
+      p,
+      ["task", "title", "reqs", "text", "old", "new", "session"],
+      3,
+    );
+    const key = p.words[2]!;
+    const taskId = resolveTaskForRole(
+      engine,
+      category,
+      [p.words[0]!, p.words[1]!],
+      p.flags,
+    );
+    const session = actorSession(p.flags);
+    ensureRoleClaimed(engine, taskId, category, session);
+    const title = p.flags.get("title");
+    const text = p.flags.get("text");
+    const oldText = p.flags.get("old");
+    const newText = p.flags.get("new");
+    const reqKeys = p.flags.has("reqs")
+      ? getFlag(p.flags, "reqs")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+    const r = engine.planStepEdit({
+      task: taskId,
+      key,
+      session,
+      ...(title === undefined ? {} : { title }),
+      ...(reqKeys === undefined ? {} : { reqKeys }),
+      ...(text === undefined ? {} : { text }),
+      ...(oldText === undefined ? {} : { oldText }),
+      ...(newText === undefined ? {} : { newText }),
+    });
+    return withNotice(
+      engine,
+      category,
+      `OK edited key=${key} draft=${r.id} version=${r.version}`,
+      p.flags,
+    );
+  }
+
+  if (category === "review") {
+    verifyFlags(p, ["severity", "req", "text", "old", "new", "session"], 3);
+    const findingId = p.words[2]!;
+    const session = callerSession(p.flags);
+    const severity = p.flags.get("severity");
+    const reqKey = p.flags.get("req");
+    const text = p.flags.get("text");
+    const oldText = p.flags.get("old");
+    const newText = p.flags.get("new");
+    const r = engine.reviewFindingEdit({
+      findingId,
+      session,
+      ...(severity === undefined ? {} : { severity }),
+      ...(reqKey === undefined ? {} : { reqKey }),
+      ...(text === undefined ? {} : { text }),
+      ...(oldText === undefined ? {} : { oldText }),
+      ...(newText === undefined ? {} : { newText }),
+    });
+    return withNotice(
+      engine,
+      category,
+      `OK edited finding=${r.id} artifact=${r.artifact_id} severity=${r.severity}`,
+      p.flags,
+    );
+  }
+
+  return null;
+}
+
 export async function handleSimpleRoleCommand(
   category: RoleCategory,
   action: string,
@@ -376,6 +491,9 @@ export async function handleSimpleRoleCommand(
 ): Promise<string | null> {
   if (action === "add") {
     return handleSimpleRoleAdd(category, p, engine);
+  }
+  if (action === "edit") {
+    return handleSimpleRoleEdit(category, p, engine);
   }
   if (action !== "finish") return null;
 

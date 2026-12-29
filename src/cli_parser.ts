@@ -53,6 +53,8 @@ const ALLOWED = new Set([
   "port",
   "file",
   "on",
+  "old",
+  "new",
 ]);
 
 const BOOLEAN_FLAGS = new Set([

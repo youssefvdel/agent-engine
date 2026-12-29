@@ -768,3 +768,203 @@ test("moving/renaming a registered repo folder auto-rebinds via .git/config mark
     process.chdir(prevCwd);
   }
 });
+
+test("OpenCode-style edit updates draft req/check/explore/plan/review items cleanly", async () => {
+  const f = makeFixture();
+  const aExp = f.engine.registerAgent({ name: "exp", provider: "local" });
+  const aPlan = f.engine.registerAgent({ name: "plan", provider: "local" });
+  const aJudge = f.engine.registerAgent({ name: "judge", provider: "local" });
+  const sExp = f.engine.startSession({ agent: aExp.id, adapter: "cli" }).id;
+  const sPlan = f.engine.startSession({ agent: aPlan.id, adapter: "cli" }).id;
+  const sJudge = f.engine.startSession({ agent: aJudge.id, adapter: "cli" }).id;
+
+  // Contract req edit & check edit
+  const newOut = await dispatchAsync(
+    [
+      "lead",
+      "task",
+      "new",
+      "--project",
+      f.engine.ensureProject({ path: f.repo }).id,
+      "--title",
+      "Edit test",
+      "--goal",
+      "Verify in-place draft edits",
+      "--lane",
+      "feature",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(newOut)![1]!;
+  await dispatchAsync(["lead", "contract", "start", taskId], f.home);
+  await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "req",
+      "add",
+      taskId,
+      "--text",
+      "Handle token expiry cleanly",
+    ],
+    f.home,
+  );
+  const reqEdited = await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "req",
+      "edit",
+      taskId,
+      "--key",
+      "REQ-1",
+      "--old",
+      "expiry",
+      "--new",
+      "expiry with 30s skew",
+    ],
+    f.home,
+  );
+  expect(reqEdited).toContain("OK edited key=REQ-1");
+  await dispatchAsync(
+    ["lead", "contract", "check", "add", taskId, "--", "echo", "v1"],
+    f.home,
+  );
+  const chkEdited = await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "check",
+      "edit",
+      taskId,
+      "--key",
+      "ACC-1",
+      "--title",
+      "Updated check",
+      "--",
+      "echo",
+      "v2",
+    ],
+    f.home,
+  );
+  expect(chkEdited).toContain("OK edited key=ACC-1");
+  await dispatchAsync(["lead", "finish", taskId], f.home);
+
+  // Explore edit (unique replace + missing --old rejection)
+  await dispatchAsync(
+    [
+      "explore",
+      "add",
+      taskId,
+      "--text",
+      "auth.ts checks exp directly without skew",
+      "--session",
+      sExp,
+    ],
+    f.home,
+  );
+  await expect(
+    dispatchAsync(
+      [
+        "explore",
+        "edit",
+        "R1",
+        "--old",
+        "nonexistent",
+        "--new",
+        "x",
+        "--session",
+        sExp,
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  const expEdited = await dispatchAsync(
+    [
+      "explore",
+      "edit",
+      "R1",
+      "--old",
+      "without skew",
+      "--new",
+      "with 30s skew needed",
+      "--session",
+      sExp,
+    ],
+    f.home,
+  );
+  expect(expEdited).toContain("OK edited key=R1");
+  await dispatchAsync(
+    ["explore", "finish", taskId, "--summary", "done", "--session", sExp],
+    f.home,
+  );
+
+  // Plan edit
+  await dispatchAsync(
+    [
+      "plan",
+      "add",
+      taskId,
+      "--reqs",
+      "REQ-1",
+      "--text",
+      "Update auth.ts check",
+      "--session",
+      sPlan,
+    ],
+    f.home,
+  );
+  const planEdited = await dispatchAsync(
+    [
+      "plan",
+      "edit",
+      "S1",
+      "--title",
+      "Add skew guard",
+      "--text",
+      "Update auth.ts check with 30s skew",
+      "--session",
+      sPlan,
+    ],
+    f.home,
+  );
+  expect(planEdited).toContain("OK edited key=S1");
+  await dispatchAsync(
+    ["plan", "finish", taskId, "--summary", "done", "--session", sPlan],
+    f.home,
+  );
+
+  // Review finding edit (open draft finding)
+  const fAdd = await dispatchAsync(
+    [
+      "review",
+      "add",
+      "--severity",
+      "major",
+      "--text",
+      "Check missing edge case",
+      "--session",
+      sJudge,
+    ],
+    f.home,
+  );
+  const rfId = /finding=(RF-[A-Za-z0-9]+)/.exec(fAdd)![1]!;
+  const rfEdited = await dispatchAsync(
+    [
+      "review",
+      "edit",
+      rfId,
+      "--severity",
+      "minor",
+      "--old",
+      "missing edge case",
+      "--new",
+      "skew boundary test",
+      "--session",
+      sJudge,
+    ],
+    f.home,
+  );
+  expect(rfEdited).toContain(`OK edited finding=${rfId}`);
+  expect(rfEdited).toContain("severity=minor");
+});
