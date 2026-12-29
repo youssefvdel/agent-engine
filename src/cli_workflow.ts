@@ -12,6 +12,7 @@ import {
   verifyFlags,
   type Parsed,
 } from "./cli_parser.ts";
+import { readLiveCheckLastLine } from "./checks.ts";
 import type { ContractDetails } from "./contracts.ts";
 import type { Engine } from "./engine.ts";
 import { BitDeskError } from "./errors.ts";
@@ -721,11 +722,41 @@ function handleCheck(
     });
     if (rows.length === 0) return "EMPTY checks";
     return rows
-      .map(
-        ({ check, latestRun }) =>
-          `CHECK ${check.check_key} mandatory=${check.mandatory} status=${latestRun?.status ?? "none"} attempt=${latestRun?.attempt ?? 0} exit=${latestRun?.exit_code ?? "-"} run=${latestRun?.id ?? "-"}`,
-      )
+      .map(({ check, latestRun }) => {
+        if (!latestRun) {
+          return `CHECK ${check.check_key} mandatory=${check.mandatory} status=none attempt=0 exit=- run=-`;
+        }
+        const elapsedMs =
+          latestRun.duration_ms !== null
+            ? latestRun.duration_ms
+            : latestRun.started_at
+              ? Math.max(0, Date.now() - Date.parse(latestRun.started_at))
+              : 0;
+        const lastLine =
+          latestRun.status === "running"
+            ? readLiveCheckLastLine(engine.store.directory, latestRun.id)
+            : latestRun.summary
+              ? preview(latestRun.summary, 80)
+              : null;
+        const lastPart = lastLine ? ` last="${lastLine}"` : "";
+        return `CHECK ${check.check_key} mandatory=${check.mandatory} status=${latestRun.status} attempt=${latestRun.attempt} exit=${latestRun.exit_code ?? "-"} elapsed_ms=${elapsedMs} run=${latestRun.id}${lastPart}`;
+      })
       .join("\n");
+  }
+  if (action === "tail") {
+    verifyFlags(p, ["task", "lines", "stderr", "session"], [2, 3]);
+    const target = p.words[2] ?? resolveTask(engine, p.words, p.flags);
+    const lines = p.flags.has("lines")
+      ? nonnegativeInteger(getFlag(p.flags, "lines"), "lines", 5000)
+      : 40;
+    const res = engine.checkTail(target, {
+      lines,
+      stderr: p.bools.has("stderr"),
+    });
+    const header = `CHECK_TAIL ${res.run.id} key=${res.check.check_key} status=${res.run.status} stream=${res.stream} live=${res.live ? 1 : 0} elapsed_ms=${res.elapsedMs} lines=${res.totalLines}`;
+    return res.text.length > 0
+      ? `${header}\n${sanitizeMultiline(res.text)}`
+      : header;
   }
   if (action === "recover") {
     verifyFlags(p, ["task"], [2, 3]);

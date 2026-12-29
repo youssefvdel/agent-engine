@@ -311,12 +311,25 @@ function dispatchCore(
 
     if (group === "project") {
       if (action === "add") {
-        verifyFlags(p, ["name"], 3);
+        verifyFlags(p, ["name", "checks"], 3);
+        const mode = p.flags.get("checks");
         const r = engine.registerProject({
           path: p.words[2]!,
           name: getFlag(p.flags, "name"),
+          ...(mode === undefined
+            ? {}
+            : { checkMode: mode as "worktree" | "in-repo" }),
         });
-        return `OK project=${r.project.id} binding=${r.binding}`;
+        const actualMode = engine.projectCheckMode(r.project.id);
+        return `OK project=${r.project.id} binding=${r.binding} checks=${actualMode}`;
+      }
+      if (action === "set") {
+        verifyFlags(p, ["checks"], 3);
+        const res = engine.setProjectCheckMode(
+          p.words[2]!,
+          getFlag(p.flags, "checks"),
+        );
+        return `OK project=${res.projectId} checks=${res.checkMode}`;
       }
       if (action === "list") {
         verifyFlags(p, ["limit", "cursor"], 2);
@@ -328,7 +341,8 @@ function dispatchCore(
         );
         if (page.items.length === 0) return "EMPTY projects";
         const lines = page.items.map(
-          (r) => `PROJECT ${r.id} ${r.status} "${preview(r.name, 70)}"`,
+          (r) =>
+            `PROJECT ${r.id} ${r.status} checks=${engine.projectCheckMode(r.id)} "${preview(r.name, 70)}"`,
         );
         if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
         return lines.join("\n");
@@ -422,12 +436,44 @@ function dispatchCore(
 
     if (group === "status" && !action) {
       verifyFlags(p, ["session"], 1);
-      const caller = callerSession(p.flags);
-      const session = engine.session(caller);
-      const active = engine.activeAssignmentsForSession(caller);
-      const unread = engine.inboxPage(caller, 20).items;
+      const explicitSession =
+        p.flags.get("session") ?? process.env.BITDESK_SESSION;
+      if (!explicitSession) {
+        const ov = engine.statusOverview();
+        const stages = Object.entries(ov.stageCounts)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([s, n]) => `${s}=${n}`)
+          .join(" ");
+        const lines = [
+          `STATUS operator open=${ov.openTasks.length} ${stages || "none"}`,
+        ];
+        for (const t of ov.openTasks) {
+          const rolePart = t.roles.length > 0 ? ` [${t.roles.join(",")}]` : "";
+          const pausedPart = t.paused === 1 ? " PAUSED" : "";
+          lines.push(
+            `TASK ${t.id} stage=${t.stage}${pausedPart} "${preview(t.title, 50)}"${rolePart}`,
+          );
+        }
+        const queues = Object.entries(ov.unreadByRole)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([r, n]) => `${r}=${n}`)
+          .join(" ");
+        lines.push(
+          `INBOX unread=${ov.unreadTotal}${queues ? ` (${queues})` : ""}`,
+        );
+        if (ov.waitingTasks.length > 0) {
+          lines.push(`WAITING ${ov.waitingTasks.join(", ")}`);
+        }
+        return lines.join("\n");
+      }
+      const session = engine.session(explicitSession);
+      const active = engine.activeAssignmentsForSession(explicitSession);
+      const unread = engine.inboxPage(explicitSession, 20).items;
+      const refPart = session.external_ref
+        ? ` ref=${session.external_ref}`
+        : "";
       const lines = [
-        `SESSION ${session.id} agent=${session.agent_id} state=${session.status}`,
+        `SESSION ${session.id} agent=${session.agent_id} state=${session.status}${refPart}`,
       ];
       if (active.length === 0) {
         lines.push("ACTIVE none");
@@ -441,9 +487,11 @@ function dispatchCore(
       }
       lines.push(`INBOX ${unread.length} unread`);
       if (unread.length > 0) {
-        lines.push(`NEXT bk inbox --session ${caller}`);
+        lines.push(`NEXT bk inbox --session ${explicitSession}`);
       } else if (active.length > 0) {
-        lines.push(`NEXT bk next ${active[0]!.task_id} --session ${caller}`);
+        lines.push(
+          `NEXT bk next ${active[0]!.task_id} --session ${explicitSession}`,
+        );
       }
       return lines.join("\n");
     }
@@ -486,6 +534,20 @@ function dispatchCore(
           `TITLE ${sanitizeMultiline(r.title)}`,
           `GOAL ${sanitizeMultiline(r.goal)}`,
         ];
+        if (r.current_contract_id) {
+          const checks = engine.checkList({ task: targetId });
+          if (checks.length > 0) {
+            const passed = checks.filter(
+              (c) => c.latestRun?.status === "passed",
+            ).length;
+            const detail = checks
+              .map(
+                (c) => `${c.check.check_key}:${c.latestRun?.status ?? "none"}`,
+              )
+              .join(",");
+            lines.push(`CHECKS ${passed}/${checks.length} (${detail})`);
+          }
+        }
         if (recent.length > 0) {
           lines.push("EVENTS");
           for (const ev of recent) {
@@ -498,7 +560,7 @@ function dispatchCore(
       }
       if (targetId.startsWith("P-")) {
         const r = engine.project(targetId);
-        return `PROJECT ${r.id} state=${r.status} version=${r.version}\nNAME ${preview(r.name, 120)}`;
+        return `PROJECT ${r.id} state=${r.status} checks=${engine.projectCheckMode(r.id)} version=${r.version}\nNAME ${preview(r.name, 120)}`;
       }
       if (targetId.startsWith("RS-") || targetId.startsWith("RD-")) {
         const r = engine.researchShow(targetId);
@@ -577,6 +639,7 @@ function dispatchCore(
           const body = JSON.parse(r.artifact.body_json) as {
             commitOid?: unknown;
             changedFiles?: unknown;
+            evidence?: unknown;
           };
           if (typeof body.commitOid === "string") {
             lines.push(`COMMIT ${body.commitOid}`);
@@ -586,6 +649,18 @@ function dispatchCore(
               (f): f is string => typeof f === "string",
             );
             lines.push(`FILES ${files.length > 0 ? files.join(", ") : "-"}`);
+          }
+          if (Array.isArray(body.evidence)) {
+            for (const item of body.evidence) {
+              if (!item || typeof item !== "object") continue;
+              const rec = item as Record<string, unknown>;
+              const p = typeof rec.path === "string" ? rec.path : "";
+              const s = typeof rec.sha256 === "string" ? rec.sha256 : "";
+              const b = typeof rec.byteSize === "number" ? rec.byteSize : 0;
+              if (p && s) {
+                lines.push(`EVIDENCE ${p} sha=${s} bytes=${b}`);
+              }
+            }
           }
         } catch {
           // Ignore malformed legacy body_json.
@@ -622,7 +697,9 @@ function dispatchCore(
       }
       if (targetId.startsWith("M-")) {
         const r = engine.message(callerSession(p.flags), targetId);
-        return `MSG M-${r.id} from=${r.sender_session_id} task=${r.task_id ?? "-"}\nTEXT ${sanitizeMultiline(r.body)}`;
+        const senderRef = engine.sessionExternalRef(r.sender_session_id);
+        const refPart = senderRef ? ` (ref=${senderRef})` : "";
+        return `MSG M-${r.id} from=${r.sender_session_id}${refPart} task=${r.task_id ?? "-"}\nTEXT ${sanitizeMultiline(r.body)}`;
       }
       if (/^[0-9a-f]{7,64}$/.test(targetId)) {
         const sha = engine.resolveObjectSha(targetId);
@@ -986,10 +1063,24 @@ async function dispatchAsyncCore(
     }
   }
   if (group === "check" && action === "run" && !p.bools.has("help")) {
-    verifyFlags(p, ["task", "check", "all", "session", "in-repo"], [2, 3]);
+    verifyFlags(
+      p,
+      ["task", "check", "all", "session", "in-repo", "detached"],
+      [2, 3],
+    );
     const hasCheck = p.flags.has("check");
     const hasAll = p.bools.has("all");
-    const inRepo = p.bools.has("in-repo");
+    const hasInRepo = p.bools.has("in-repo");
+    const hasDetached = p.bools.has("detached");
+    usage(
+      !(hasInRepo && hasDetached),
+      "Pass either --in-repo or --detached, not both",
+    );
+    const inRepoOpt = hasInRepo
+      ? { inRepo: true }
+      : hasDetached
+        ? { inRepo: false }
+        : {};
     usage(
       (hasCheck ? 1 : 0) + (hasAll ? 1 : 0) === 1,
       "Pass either --check KEY or --all",
@@ -1005,7 +1096,7 @@ async function dispatchAsyncCore(
           task: taskId,
           all: true,
           session: sessionId,
-          ...(inRepo ? { inRepo: true } : {}),
+          ...inRepoOpt,
         });
         if (res.mode !== "all") {
           throw new BitDeskError("INTERNAL", "Unexpected check result", 9);
@@ -1016,7 +1107,7 @@ async function dispatchAsyncCore(
         task: taskId,
         checkKey: getFlag(p.flags, "check"),
         session: sessionId,
-        ...(inRepo ? { inRepo: true } : {}),
+        ...inRepoOpt,
       });
       if (res.mode !== "single") {
         throw new BitDeskError("INTERNAL", "Unexpected check result", 9);

@@ -1142,7 +1142,8 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
     ],
     f.home,
   );
-  expect(deliverOut.split("\n")).toHaveLength(1);
+  expect(deliverOut.split("\n")[0]).toContain("OK delivery=");
+  expect(deliverOut).toContain("OK backup=");
   expect(deliverOut).toContain("stage=delivered");
   expect(f.engine.latestDelivery(s.task.id)?.kind).toBe("handoff");
 });

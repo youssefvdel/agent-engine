@@ -1,9 +1,18 @@
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   OPERATOR_SESSION,
   digest,
+  ensureSecureDir,
   utc,
   worktreesDir,
   type Store,
@@ -29,11 +38,17 @@ import type {
 } from "./model.ts";
 import {
   recordObjectRow,
+  verifyObjectFile,
   writeObjectBlob,
   type StagedObjectMeta,
 } from "./objects.ts";
 import { prepareEvidenceText, shapeOutput } from "./shaping.ts";
-import { identifier, keyName, preview } from "./validation.ts";
+import {
+  identifier,
+  keyName,
+  nonnegativeInteger,
+  preview,
+} from "./validation.ts";
 import { touchSession } from "./workflow_common.ts";
 
 const ENV_ALLOWLIST = [
@@ -52,6 +67,50 @@ const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
 export const TRUNCATION_MARKER = "\n[output truncated at 8MiB]";
 const CHECK_HEARTBEAT_INTERVAL_MS = 10 * 60 * 1000;
 const CHECK_CALLER_ROLES = new Set(["builder", "judge", "orchestrator"]);
+
+export function checkLogsDir(homeDir: string): string {
+  return join(homeDir, "check-logs");
+}
+
+export function liveCheckLogPath(
+  homeDir: string,
+  runId: string,
+  stream: "stdout" | "stderr",
+): string {
+  return join(checkLogsDir(homeDir), `${runId}.${stream}`);
+}
+
+function readTailLines(
+  text: string,
+  maxLines: number,
+): { text: string; totalLines: number } {
+  const lines = text.split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  const totalLines = lines.length;
+  const slice = lines.length > maxLines ? lines.slice(-maxLines) : lines;
+  return { text: slice.join("\n"), totalLines };
+}
+
+export function readLiveCheckLastLine(
+  homeDir: string,
+  runId: string,
+): string | null {
+  for (const stream of ["stdout", "stderr"] as const) {
+    const file = liveCheckLogPath(homeDir, runId, stream);
+    if (!existsSync(file)) continue;
+    try {
+      const content = readFileSync(file, "utf8");
+      const lines = content.split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]?.trim();
+        if (line) return preview(prepareEvidenceText(line), 100);
+      }
+    } catch {
+      // Ignore transient read error on live log.
+    }
+  }
+  return null;
+}
 
 export function allowlistedEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -124,6 +183,8 @@ async function runAllowlistedArgv(input: {
   cwd: string;
   env: Record<string, string>;
   timeoutSec: number;
+  liveStdoutPath?: string;
+  liveStderrPath?: string;
   onHeartbeat?: () => void;
 }): Promise<ExecResult> {
   const started = Date.now();
@@ -136,6 +197,35 @@ async function runAllowlistedArgv(input: {
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+    let stdoutFd: number | null = null;
+    let stderrFd: number | null = null;
+    const openLive = (path?: string): number | null => {
+      if (!path) return null;
+      try {
+        return openSync(path, "w", 0o600);
+      } catch {
+        return null;
+      }
+    };
+    const writeLive = (fd: number | null, chunk: Buffer) => {
+      if (fd === null || chunk.byteLength === 0) return;
+      try {
+        writeSync(fd, chunk);
+      } catch {
+        // Ignore live log write error; in-memory capture still succeeds.
+      }
+    };
+    const closeLive = (fd: number | null) => {
+      if (fd === null) return;
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close error.
+      }
+    };
+    stdoutFd = openLive(input.liveStdoutPath);
+    stderrFd = openLive(input.liveStderrPath);
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
@@ -155,6 +245,10 @@ async function runAllowlistedArgv(input: {
       if (timeoutTimer) clearTimeout(timeoutTimer);
       if (killTimer) clearTimeout(killTimer);
       if (heartbeatTimer) clearInterval(heartbeatTimer);
+      closeLive(stdoutFd);
+      closeLive(stderrFd);
+      stdoutFd = null;
+      stderrFd = null;
       resolvePromise(result);
     };
 
@@ -196,12 +290,15 @@ async function runAllowlistedArgv(input: {
         return;
       }
       if (stdoutBytes + chunk.byteLength > MAX_CAPTURE_BYTES) {
-        stdoutChunks.push(chunk.subarray(0, MAX_CAPTURE_BYTES - stdoutBytes));
+        const slice = chunk.subarray(0, MAX_CAPTURE_BYTES - stdoutBytes);
+        stdoutChunks.push(slice);
+        writeLive(stdoutFd, slice);
         stdoutBytes = MAX_CAPTURE_BYTES;
         stdoutTruncated = true;
         return;
       }
       stdoutChunks.push(chunk);
+      writeLive(stdoutFd, chunk);
       stdoutBytes += chunk.byteLength;
     });
 
@@ -211,12 +308,15 @@ async function runAllowlistedArgv(input: {
         return;
       }
       if (stderrBytes + chunk.byteLength > MAX_CAPTURE_BYTES) {
-        stderrChunks.push(chunk.subarray(0, MAX_CAPTURE_BYTES - stderrBytes));
+        const slice = chunk.subarray(0, MAX_CAPTURE_BYTES - stderrBytes);
+        stderrChunks.push(slice);
+        writeLive(stderrFd, slice);
         stderrBytes = MAX_CAPTURE_BYTES;
         stderrTruncated = true;
         return;
       }
       stderrChunks.push(chunk);
+      writeLive(stderrFd, chunk);
       stderrBytes += chunk.byteLength;
     });
 
@@ -400,7 +500,7 @@ function authorizeCheckCaller(
   return session;
 }
 
-function allMandatoryChecksPassed(
+export function allMandatoryChecksPassed(
   store: Store,
   contractId: string,
   workArtifactId: string,
@@ -441,8 +541,6 @@ export async function runSingleCheck(
   const taskId = identifier(input.taskId, "task");
   const checkKey = keyName(input.checkKey, "check key");
   const sessionId = identifier(input.sessionId, "session");
-  const useRepo =
-    input.inRepo === true || process.env.BITDESK_CHECK_USE_REPO === "1";
   const env = allowlistedEnv();
   const envSha = hashAllowlistedEnv(env);
 
@@ -659,7 +757,18 @@ export async function runSingleCheck(
   }
 
   const { check, run, binding, snapshot } = claimed;
+  const useRepo =
+    input.inRepo === true
+      ? true
+      : input.inRepo === false
+        ? false
+        : process.env.BITDESK_CHECK_USE_REPO === "1"
+          ? true
+          : binding.check_mode === "in-repo";
   const wtPath = join(worktreesDir(store.directory), run.id);
+  ensureSecureDir(checkLogsDir(store.directory));
+  const liveStdoutPath = liveCheckLogPath(store.directory, run.id, "stdout");
+  const liveStderrPath = liveCheckLogPath(store.directory, run.id, "stderr");
 
   let execOutcome:
     | { ok: true; exec: ExecResult }
@@ -667,6 +776,7 @@ export async function runSingleCheck(
 
   try {
     let runRoot: string;
+    const runEnv: Record<string, string> = { ...env };
     if (useRepo) {
       const repo = checkedRepository(binding.absolute_path);
       const currentHead = headCommitOid(repo.path);
@@ -693,14 +803,23 @@ export async function runSingleCheck(
         snapshot.commit_oid,
       );
       runRoot = wtPath;
+      // Share Cargo target dir across detached worktree runs so crates don't recompile from scratch.
+      if (
+        !runEnv.CARGO_TARGET_DIR &&
+        existsSync(join(binding.absolute_path, "Cargo.toml"))
+      ) {
+        runEnv.CARGO_TARGET_DIR = join(binding.absolute_path, "target");
+      }
     }
     const resolvedCwd = assertContainedCwd(runRoot, check.cwd_rel);
     const argv = JSON.parse(check.argv_json) as string[];
     const exec = await runAllowlistedArgv({
       argv,
       cwd: resolvedCwd,
-      env,
+      env: runEnv,
       timeoutSec: check.timeout_sec,
+      liveStdoutPath,
+      liveStderrPath,
       onHeartbeat: () => {
         store.write(() => {
           touchSession(store, sessionId, utc());
@@ -992,6 +1111,8 @@ export async function runSingleCheck(
   });
 
   if (phaseB.action === "fenced") {
+    rmSync(liveStdoutPath, { force: true });
+    rmSync(liveStderrPath, { force: true });
     throw new BitDeskError(
       "VERSION_CONFLICT",
       `Check run ${run.id} fenced out by concurrent task state change`,
@@ -999,8 +1120,12 @@ export async function runSingleCheck(
     );
   }
   if (phaseB.action === "infra_error") {
+    rmSync(liveStdoutPath, { force: true });
+    rmSync(liveStderrPath, { force: true });
     throw phaseB.error;
   }
+  rmSync(liveStdoutPath, { force: true });
+  rmSync(liveStderrPath, { force: true });
   if (
     phaseB.action === "mandatory_failed" ||
     phaseB.action === "optional_failed"
@@ -1158,5 +1283,121 @@ export async function runAllChecks(
     failed: optionalFailedCount,
     task: finalTask,
     runs: completedRuns,
+  };
+}
+
+export type CheckTailResult = {
+  run: CheckRunRow;
+  check: AcceptanceCheckRow;
+  stream: "stdout" | "stderr";
+  live: boolean;
+  elapsedMs: number;
+  text: string;
+  totalLines: number;
+};
+
+export function readCheckTail(
+  store: Store,
+  targetId: string,
+  opts: { lines?: number; stderr?: boolean } = {},
+): CheckTailResult {
+  const cleanId = identifier(targetId, "check run or task id");
+  const maxLines =
+    opts.lines === undefined
+      ? 40
+      : nonnegativeInteger(opts.lines, "lines", 5000);
+  ensure(maxLines >= 1, "INVALID_INPUT", "lines must be between 1 and 5000", 2);
+  const stream: "stdout" | "stderr" = opts.stderr ? "stderr" : "stdout";
+
+  let run: CheckRunRow | null;
+  if (cleanId.startsWith("CR-")) {
+    run = store.db
+      .query<CheckRunRow, [string]>("SELECT * FROM check_runs WHERE id=?")
+      .get(cleanId);
+    ensure(run, "NOT_FOUND", `Check run ${cleanId} not found`, 3);
+  } else {
+    const task = store.db
+      .query<TaskRow, [string]>("SELECT * FROM tasks WHERE id=?")
+      .get(cleanId);
+    ensure(task, "NOT_FOUND", `Task ${cleanId} not found`, 3);
+    run =
+      store.db
+        .query<CheckRunRow, [string]>(
+          "SELECT * FROM check_runs WHERE task_id=? AND status='running' ORDER BY started_at DESC, id DESC LIMIT 1",
+        )
+        .get(task.id) ??
+      store.db
+        .query<CheckRunRow, [string]>(
+          "SELECT * FROM check_runs WHERE task_id=? ORDER BY created_at DESC, attempt DESC, id DESC LIMIT 1",
+        )
+        .get(task.id);
+    ensure(run, "NOT_FOUND", `No check runs found for task ${task.id}`, 3);
+  }
+
+  const check = store.db
+    .query<AcceptanceCheckRow, [string]>(
+      "SELECT * FROM acceptance_checks WHERE id=?",
+    )
+    .get(run.check_id)!;
+  const elapsedMs =
+    run.duration_ms !== null
+      ? run.duration_ms
+      : run.started_at
+        ? Math.max(0, Date.now() - Date.parse(run.started_at))
+        : 0;
+
+  const liveFile = liveCheckLogPath(store.directory, run.id, stream);
+  if (run.status === "running" && existsSync(liveFile)) {
+    const raw = readFileSync(liveFile, "utf8");
+    const tailed = readTailLines(prepareEvidenceText(raw), maxLines);
+    return {
+      run,
+      check,
+      stream,
+      live: true,
+      elapsedMs,
+      text: tailed.text,
+      totalLines: tailed.totalLines,
+    };
+  }
+
+  const sha = stream === "stderr" ? run.stderr_sha256 : run.stdout_sha256;
+  if (sha) {
+    const objRow = store.db
+      .query<
+        {
+          sha256: string;
+          byte_size: number;
+          media_type: string;
+          logical_relative_path: string;
+          redacted: number;
+          created_at: string;
+        },
+        [string]
+      >("SELECT * FROM objects WHERE sha256=?")
+      .get(sha);
+    if (objRow) {
+      const raw = verifyObjectFile(store.directory, objRow).toString("utf8");
+      const tailed = readTailLines(raw, maxLines);
+      return {
+        run,
+        check,
+        stream,
+        live: false,
+        elapsedMs,
+        text: tailed.text,
+        totalLines: tailed.totalLines,
+      };
+    }
+  }
+
+  return {
+    run,
+    check,
+    stream,
+    live: run.status === "running",
+    elapsedMs,
+    text: "",
+    totalLines: 0,
   };
 }

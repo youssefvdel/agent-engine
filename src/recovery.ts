@@ -890,3 +890,39 @@ export function doctorDetailed(store: Store): DoctorDetailedResult {
     staleRuns: staleRow?.cnt ?? 0,
   };
 }
+
+const DEFAULT_AUTO_BACKUP_KEEP = 5;
+
+function parseAutoBackupKeep(): number {
+  const raw = process.env.BITDESK_AUTO_BACKUP_KEEP;
+  if (!raw) return DEFAULT_AUTO_BACKUP_KEEP;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : DEFAULT_AUTO_BACKUP_KEEP;
+}
+
+/**
+ * Create an automatic backup under `backups/auto-<stamp>-<taskId>/` and prune
+ * older `auto-*` backups while leaving manual and pre-migration backups intact.
+ */
+export function autoBackupOnDeliver(store: Store, taskId: string): string {
+  const safeTask = taskId.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 40);
+  const stamp = utc().replace(/[:.]/g, "-");
+  const root = backupsDir(store.directory);
+  const targetDir = join(root, `auto-${stamp}-${safeTask}`);
+  const res = backupStore(store, targetDir);
+
+  const keep = parseAutoBackupKeep();
+  try {
+    const autos = readdirSync(root)
+      .filter((name) => name.startsWith("auto-"))
+      .sort();
+    while (autos.length > keep) {
+      const oldest = autos.shift()!;
+      rmSync(join(root, oldest), { recursive: true, force: true });
+    }
+  } catch {
+    // Non-fatal pruning error; new backup already succeeded.
+  }
+
+  return res.dir;
+}

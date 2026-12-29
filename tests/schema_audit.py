@@ -270,8 +270,8 @@ def audit_live_migrations() -> None:
             "INSERT INTO projects(id,name,status,version,created_at,updated_at) VALUES (?,?,'active',0,'now','now')",
             (p, p),
         )
-    db.execute("INSERT INTO repository_bindings VALUES ('B1','P1','M1','/tmp/p1','/tmp/p1/.git','sha1','now')")
-    db.execute("INSERT INTO repository_bindings VALUES ('B2','P2','M1','/tmp/p2','/tmp/p2/.git','sha1','now')")
+    db.execute("INSERT INTO repository_bindings(id,project_id,machine_id,absolute_path,git_dir,object_format,verified_at) VALUES ('B1','P1','M1','/tmp/p1','/tmp/p1/.git','sha1','now')")
+    db.execute("INSERT INTO repository_bindings(id,project_id,machine_id,absolute_path,git_dir,object_format,verified_at) VALUES ('B2','P2','M1','/tmp/p2','/tmp/p2/.git','sha1','now')")
     for ag in ("A1", "A2"):
         db.execute("INSERT INTO agents(id,display_name,provider,enabled,created_at) VALUES (?,?,?,1,'now')", (ag, ag, "local"))
     for sid, ag in (("S1", "A1"), ("S2", "A2"), ("S3", "A1")):

@@ -1685,3 +1685,253 @@ test("offered assignment does not expire while waiting; 30m lease starts on clai
     Date.now() + 45 * 60_000,
   );
 });
+
+test("A: project-level check mode (in-repo default + --detached override)", async () => {
+  const f = makeFixture();
+  writeFileSync(join(f.repo, ".gitignore"), "fixture.bin\n");
+  execFileSync("git", ["-C", f.repo, "add", ".gitignore"]);
+  execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "ignore fixture"]);
+  writeFileSync(join(f.repo, "fixture.bin"), "data\n");
+
+  const addOut = await dispatchAsync(
+    [
+      "lead",
+      "project",
+      "add",
+      f.repo,
+      "--name",
+      "sidecar",
+      "--checks",
+      "in-repo",
+    ],
+    f.home,
+  );
+  expect(addOut).toContain("checks=in-repo");
+  const projectId = /project=(P-[A-Za-z0-9]+)/.exec(addOut)![1]!;
+  expect(await dispatchAsync(["show", projectId], f.home)).toContain(
+    "checks=in-repo",
+  );
+
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Auto in-repo",
+      "--goal",
+      "Use project check mode",
+      "--",
+      "test",
+      "-f",
+      "fixture.bin",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  // --detached overrides project in-repo -> fails because fixture is gitignored.
+  await expect(
+    dispatchAsync(
+      [
+        "build",
+        "finish",
+        taskId,
+        "--summary",
+        "force worktree",
+        "--detached",
+        "--session",
+        sBuild,
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "CHECK_FAILED" });
+
+  // No flag honors project check_mode='in-repo' -> passes!
+  const ok = await dispatchAsync(
+    [
+      "build",
+      "finish",
+      taskId,
+      "--summary",
+      "project default",
+      "--session",
+      sBuild,
+    ],
+    f.home,
+  );
+  expect(ok).toContain("passed=1 failed=0 stage=work_review");
+
+  // Flip via project set
+  const setOut = await dispatchAsync(
+    ["lead", "project", "set", projectId, "--checks", "worktree"],
+    f.home,
+  );
+  expect(setOut).toContain("checks=worktree");
+});
+
+test("B/D/E/F/G: check tail, status operator view, review waive, evidence attach, external_ref, and C: auto-backup", async () => {
+  const f = makeFixture();
+  const prevKeep = process.env.BITDESK_AUTO_BACKUP_KEEP;
+  process.env.BITDESK_AUTO_BACKUP_KEEP = "2";
+  try {
+    const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+    const sBuild = f.engine.startSession({
+      agent: aBuild.id,
+      adapter: "cli",
+      externalRef: "t3-thread-abc",
+    }).id;
+
+    // G: external_ref in bk status --session
+    const stSession = await dispatchAsync(
+      ["status", "--session", sBuild],
+      f.home,
+    );
+    expect(stSession).toContain("ref=t3-thread-abc");
+
+    const startOut = await dispatchAsync(
+      [
+        "lead",
+        "start",
+        "--path",
+        f.repo,
+        "--title",
+        "Decode slice",
+        "--goal",
+        "Attach evidence and waive review",
+        "--",
+        "sh",
+        "-c",
+        "printf 'step1\\nstep2\\nstep3\\n'",
+      ],
+      f.home,
+    );
+    const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+    // Commit evidence file inside repo
+    writeFileSync(join(f.repo, "evidence.txt"), "decoded-ok\n");
+    execFileSync("git", ["-C", f.repo, "add", "evidence.txt"]);
+    execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "add evidence"]);
+
+    // F: reject path traversal in --evidence
+    await expect(
+      dispatchAsync(
+        [
+          "build",
+          "finish",
+          taskId,
+          "--summary",
+          "bad evidence",
+          "--evidence",
+          "../outside.txt",
+          "--session",
+          sBuild,
+        ],
+        f.home,
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+
+    // F: attach valid evidence file
+    const bFin = await dispatchAsync(
+      [
+        "build",
+        "finish",
+        taskId,
+        "--summary",
+        "decoded cleanly",
+        "--evidence",
+        "evidence.txt",
+        "--session",
+        sBuild,
+      ],
+      f.home,
+    );
+    const workId = /work=(W-[A-Za-z0-9]+)/.exec(bFin)![1]!;
+    const showW = await dispatchAsync(["show", workId], f.home);
+    expect(showW).toContain("EVIDENCE evidence.txt sha=");
+    const evSha = /EVIDENCE evidence\.txt sha=([0-9a-f]{64})/.exec(showW)![1]!;
+    expect(await dispatchAsync(["show", evSha], f.home)).toContain(
+      "decoded-ok",
+    );
+
+    // B: check list shows elapsed_ms + last, check tail reads stored/live output
+    const cList = await dispatchAsync(
+      ["build", "check", "list", taskId],
+      f.home,
+    );
+    expect(cList).toContain("elapsed_ms=");
+    expect(cList).toContain("last=");
+    const crId = /run=(CR-[A-Za-z0-9]+)/.exec(cList)![1]!;
+    const tailOut = await dispatchAsync(
+      ["build", "check", "tail", crId, "--lines", "2"],
+      f.home,
+    );
+    expect(tailOut).toContain(`CHECK_TAIL ${crId}`);
+    expect(tailOut).toContain("step2");
+    expect(tailOut).toContain("step3");
+    expect(tailOut).not.toContain("step1");
+
+    // D: bk show T-* includes CHECKS line; bk status without session shows operator overview
+    const showT = await dispatchAsync(["show", taskId], f.home);
+    expect(showT).toContain("CHECKS 1/1 (ACC-1:passed)");
+    const opStatus = await dispatchAsync(["status"], f.home);
+    expect(opStatus).toContain("STATUS operator open=1");
+    expect(opStatus).toContain(`TASK ${taskId} stage=work_review`);
+    expect(opStatus).toContain("INBOX unread=");
+
+    // G: external_ref in bk show M-*
+    const sendOut = await dispatchAsync(
+      [
+        "message",
+        "send",
+        "--to",
+        "S-operator",
+        "--task",
+        taskId,
+        "--text",
+        "ready for waive",
+        "--session",
+        sBuild,
+      ],
+      f.home,
+    );
+    const msgId = /message=(M-[A-Za-z0-9]+)/.exec(sendOut)![1]!;
+    const showM = await dispatchAsync(
+      ["show", msgId, "--session", "S-operator"],
+      f.home,
+    );
+    expect(showM).toContain(`from=${sBuild} (ref=t3-thread-abc)`);
+
+    // E: --waive-review requires --reason
+    await expect(
+      dispatchAsync(["lead", "finish", taskId, "--waive-review"], f.home),
+    ).rejects.toMatchObject({ code: "USAGE" });
+
+    // E + C: waive review delivers & triggers auto-backup
+    const waived = await dispatchAsync(
+      [
+        "lead",
+        "finish",
+        taskId,
+        "--waive-review",
+        "--reason",
+        "decode-only evidence slice",
+      ],
+      f.home,
+    );
+    expect(waived).toContain(`OK waived=${taskId}`);
+    expect(waived).toContain("stage=delivered");
+    expect(waived).toContain("backup=");
+    const logOut = await dispatchAsync(
+      ["log", taskId, "--limit", "10"],
+      f.home,
+    );
+    expect(logOut).toContain("review.waived");
+  } finally {
+    if (prevKeep === undefined) delete process.env.BITDESK_AUTO_BACKUP_KEEP;
+    else process.env.BITDESK_AUTO_BACKUP_KEEP = prevKeep;
+  }
+});

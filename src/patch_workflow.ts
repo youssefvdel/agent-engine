@@ -1,6 +1,10 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
-import { allowlistedEnv, hashAllowlistedEnv } from "./checks.ts";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+import {
+  allMandatoryChecksPassed,
+  allowlistedEnv,
+  hashAllowlistedEnv,
+} from "./checks.ts";
 import { assertDependenciesSatisfied } from "./dependencies.ts";
 import { OPERATOR_SESSION, digest, utc, type Store } from "./db.ts";
 import { BitDeskError, ensure } from "./errors.ts";
@@ -27,7 +31,12 @@ import type {
   SnapshotRow,
   TaskRow,
 } from "./model.ts";
-import { readObjectExcerpt } from "./objects.ts";
+import {
+  readObjectExcerpt,
+  recordObjectRow,
+  writeObjectBlob,
+  type StagedObjectMeta,
+} from "./objects.ts";
 import {
   appendEvent,
   checkIdempotencyReplay,
@@ -124,6 +133,77 @@ export function findActiveFileConflicts(
   return conflicts;
 }
 
+export type AttachedEvidence = {
+  path: string;
+  sha256: string;
+  byteSize: number;
+};
+
+const MAX_EVIDENCE_FILES = 20;
+const MAX_EVIDENCE_FILE_BYTES = 16 * 1024 * 1024;
+
+function stageEvidenceAttachments(
+  store: Store,
+  repoRoot: string,
+  paths: string[],
+): Array<{ path: string; meta: StagedObjectMeta }> {
+  if (paths.length === 0) return [];
+  ensure(
+    paths.length <= MAX_EVIDENCE_FILES,
+    "INVALID_INPUT",
+    `At most ${MAX_EVIDENCE_FILES} --evidence files per submission`,
+    2,
+  );
+  const rootReal = realpathSync(repoRoot);
+  const staged: Array<{ path: string; meta: StagedObjectMeta }> = [];
+  for (const raw of paths) {
+    const clean = nonempty(raw, "evidence path", 500);
+    ensure(
+      !isAbsolute(clean) && !clean.split(/[\\/]/).includes(".."),
+      "INVALID_INPUT",
+      `Evidence path must be relative inside repo: ${clean}`,
+      2,
+    );
+    const full = resolve(rootReal, clean);
+    ensure(
+      existsSync(full),
+      "NOT_FOUND",
+      `Evidence file not found: ${clean}`,
+      3,
+    );
+    const real = realpathSync(full);
+    const rel = relative(rootReal, real);
+    ensure(
+      rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel),
+      "INVALID_INPUT",
+      `Evidence path escapes repository: ${clean}`,
+      2,
+    );
+    const st = statSync(real);
+    ensure(
+      st.isFile(),
+      "INVALID_INPUT",
+      `Evidence path is not a file: ${clean}`,
+      2,
+    );
+    ensure(
+      st.size <= MAX_EVIDENCE_FILE_BYTES,
+      "INVALID_INPUT",
+      `Evidence file exceeds 16 MiB: ${clean}`,
+      2,
+    );
+    const buf = readFileSync(real);
+    const meta = writeObjectBlob(
+      store.directory,
+      buf,
+      "application/octet-stream",
+      0,
+    );
+    staged.push({ path: clean, meta });
+  }
+  return staged;
+}
+
 export function workSubmit(
   store: Store,
   input: {
@@ -133,6 +213,7 @@ export function workSubmit(
     session: string;
     worktree?: string;
     key?: string;
+    evidencePaths?: string[];
   },
 ): WorkSubmitResult {
   const taskId = identifier(input.task, "task");
@@ -143,12 +224,14 @@ export function workSubmit(
     input.worktree === undefined
       ? null
       : resolve(nonempty(input.worktree, "worktree path", 2048));
+  const evidencePaths = input.evidencePaths ?? [];
   const payload = {
     operation: "work.submit",
     task: taskId,
     expectedVersion: expectedVer,
     summary,
     worktree: worktreeNorm,
+    ...(evidencePaths.length > 0 ? { evidencePaths } : {}),
   };
 
   // Pre-transaction replay check before auth/Git subprocesses.
@@ -221,6 +304,11 @@ export function workSubmit(
   const changedFiles = changedFilesForCommit(
     captured.worktreePath,
     captured.commitOid,
+  );
+  const stagedEvidence = stageEvidenceAttachments(
+    store,
+    captured.worktreePath,
+    evidencePaths,
   );
 
   return store.write(() => {
@@ -331,6 +419,15 @@ export function workSubmit(
       changedFiles,
     });
 
+    const evidenceList: AttachedEvidence[] = stagedEvidence.map((item) => {
+      recordObjectRow(store.db, item.meta, stamp);
+      return {
+        path: item.path,
+        sha256: item.meta.sha256,
+        byteSize: item.meta.byteSize,
+      };
+    });
+
     const revRow = store.db
       .query<{ next_rev: number }, [string]>(
         "SELECT COALESCE(MAX(revision),0)+1 AS next_rev FROM artifacts WHERE task_id=? AND kind='work'",
@@ -345,6 +442,7 @@ export function workSubmit(
       sourceRef: captured.sourceRef,
       worktree: captured.worktreePath,
       changedFiles,
+      ...(evidenceList.length > 0 ? { evidence: evidenceList } : {}),
     };
     const bodyJson = JSON.stringify(bodyObj);
     const bodySha256 = digest(bodyJson);
@@ -1564,6 +1662,94 @@ export function deliverTask(
         .get(deliveryId)!,
       task: updatedTask,
     };
+  });
+}
+
+/**
+ * Waive distinct-agent work review for evidence-only/decode-only slices.
+ * Allowed ONLY from `work_review` when all mandatory checks have passed.
+ */
+export function waiveReview(
+  store: Store,
+  input: {
+    task: string;
+    reason: string;
+    expectedVersion: number;
+    session: string;
+  },
+): TaskRow {
+  const taskId = identifier(input.task, "task");
+  const sessionId = identifier(input.session, "session");
+  const reason = nonempty(input.reason, "waive-review reason", 500);
+  const expectedVer = nonnegativeInteger(input.expectedVersion, "if-version");
+
+  return store.write(() => {
+    ensure(
+      sessionId === OPERATOR_SESSION,
+      "ROLE_DENIED",
+      "Only local operator can waive work review",
+      6,
+    );
+    const task = getTaskChecked(store, taskId);
+    ensure(task.paused === 0, "WRONG_STAGE", "Task is paused", 4);
+    if (task.version !== expectedVer) {
+      throw new BitDeskError(
+        "VERSION_CONFLICT",
+        `task=${task.id} expected=${expectedVer} actual=${task.version}`,
+        5,
+      );
+    }
+    ensure(
+      task.stage === "work_review",
+      "WRONG_STAGE",
+      `Cannot waive review in stage ${task.stage} (expected work_review)`,
+      4,
+    );
+    ensure(
+      task.current_work_id !== null && task.current_contract_id !== null,
+      "WRONG_STAGE",
+      "Task has no current work submission to verify",
+      4,
+    );
+    const work = store.db
+      .query<ArtifactRow, [string]>("SELECT * FROM artifacts WHERE id=?")
+      .get(task.current_work_id);
+    ensure(
+      work && work.snapshot_id !== null,
+      "INTERNAL",
+      "Missing work snapshot",
+      9,
+    );
+    ensure(
+      allMandatoryChecksPassed(
+        store,
+        task.current_contract_id,
+        work.id,
+        work.snapshot_id,
+      ),
+      "WRONG_STAGE",
+      "Cannot waive review before all mandatory checks pass",
+      4,
+    );
+    const stamp = utc();
+    store.db
+      .query(
+        "UPDATE tasks SET stage='verified',version=version+1,updated_at=? WHERE id=?",
+      )
+      .run(stamp, task.id);
+    appendEvent(
+      store,
+      task.id,
+      sessionId,
+      "review.waived",
+      {
+        reason,
+        workId: work.id,
+        contractId: task.current_contract_id,
+      },
+      stamp,
+    );
+    return getTaskChecked(store, task.id);
   });
 }
 

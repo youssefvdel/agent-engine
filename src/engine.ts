@@ -1,8 +1,10 @@
 import { basename } from "node:path";
 import {
+  readCheckTail,
   recoverStaleCheckRuns,
   runAllChecks,
   runSingleCheck,
+  type CheckTailResult,
 } from "./checks.ts";
 import {
   addContractCheck as addContractCheckOp,
@@ -80,12 +82,14 @@ import {
   reviewFindingEdit,
   reviewReject,
   reviewShow,
+  waiveReview,
   workSubmit,
   type DeliverTaskResult,
   type ReviewSubmitResult,
   type WorkSubmitResult,
 } from "./patch_workflow.ts";
 import {
+  autoBackupOnDeliver,
   backupStore,
   doctorDetailed,
   restoreStore,
@@ -260,11 +264,22 @@ export class Engine {
     }
   }
 
-  registerProject(input: { path: string; name: string }): {
+  registerProject(input: {
+    path: string;
+    name: string;
+    checkMode?: "worktree" | "in-repo";
+  }): {
     project: ProjectRow;
     binding: string;
   } {
     const name = nonempty(input.name, "project name", 150);
+    const checkMode = input.checkMode ?? "worktree";
+    ensure(
+      checkMode === "worktree" || checkMode === "in-repo",
+      "INVALID_INPUT",
+      "check mode must be 'worktree' or 'in-repo'",
+      2,
+    );
     const repo = checkedRepository(input.path);
     const result = this.store.write(() => {
       const machine = this.store.machineId();
@@ -300,7 +315,7 @@ export class Engine {
         .run(projectId, name, stamp, stamp);
       this.store.db
         .query(
-          "INSERT INTO repository_bindings(id,project_id,machine_id,absolute_path,git_dir,object_format,verified_at) VALUES (?,?,?,?,?,?,?)",
+          "INSERT INTO repository_bindings(id,project_id,machine_id,absolute_path,git_dir,object_format,verified_at,check_mode) VALUES (?,?,?,?,?,?,?,?)",
         )
         .run(
           bindingId,
@@ -310,6 +325,7 @@ export class Engine {
           repo.gitDir,
           repo.format,
           stamp,
+          checkMode,
         );
       this.event(null, OPERATOR_SESSION, "project.registered", {
         projectId,
@@ -1431,6 +1447,135 @@ export class Engine {
   }
 
   // Patch-lane workflow methods (M1).
+  projectCheckMode(projectId: string): "worktree" | "in-repo" {
+    const row = this.store.db
+      .query<{ check_mode: "worktree" | "in-repo" }, [string, string]>(
+        "SELECT check_mode FROM repository_bindings WHERE project_id=? AND machine_id=?",
+      )
+      .get(identifier(projectId, "project"), this.store.machineId());
+    return row?.check_mode ?? "worktree";
+  }
+
+  setProjectCheckMode(
+    projectId: string,
+    mode: string,
+  ): { projectId: string; checkMode: "worktree" | "in-repo" } {
+    const cleanId = identifier(projectId, "project");
+    ensure(
+      mode === "worktree" || mode === "in-repo",
+      "INVALID_INPUT",
+      "checks mode must be 'worktree' or 'in-repo'",
+      2,
+    );
+    return this.store.write(() => {
+      this.project(cleanId);
+      const res = this.store.db
+        .query(
+          "UPDATE repository_bindings SET check_mode=? WHERE project_id=? AND machine_id=?",
+        )
+        .run(mode, cleanId, this.store.machineId());
+      ensure(
+        res.changes > 0,
+        "NOT_FOUND",
+        `No repository binding for project ${cleanId} on this machine`,
+        3,
+      );
+      this.event(null, OPERATOR_SESSION, "project.check_mode_changed", {
+        projectId: cleanId,
+        checkMode: mode,
+      });
+      return { projectId: cleanId, checkMode: mode };
+    });
+  }
+
+  sessionExternalRef(sessionId: string): string | null {
+    const row = this.store.db
+      .query<{ external_ref: string | null }, [string]>(
+        "SELECT external_ref FROM sessions WHERE id=?",
+      )
+      .get(identifier(sessionId, "session"));
+    return row?.external_ref ?? null;
+  }
+
+  statusOverview(): {
+    openTasks: Array<{
+      id: string;
+      title: string;
+      stage: string;
+      paused: number;
+      roles: string[];
+    }>;
+    stageCounts: Record<string, number>;
+    waitingTasks: string[];
+    unreadTotal: number;
+    unreadByRole: Record<string, number>;
+  } {
+    const rows = this.store.db
+      .query<{ id: string; title: string; stage: string; paused: number }, []>(
+        "SELECT id, title, stage, paused FROM tasks WHERE stage NOT IN ('delivered','canceled') ORDER BY updated_at DESC, id DESC",
+      )
+      .all();
+    const stageCounts: Record<string, number> = {};
+    const waitingTasks: string[] = [];
+    const openTasks: Array<{
+      id: string;
+      title: string;
+      stage: string;
+      paused: number;
+      roles: string[];
+    }> = [];
+    for (const r of rows) {
+      stageCounts[r.stage] = (stageCounts[r.stage] ?? 0) + 1;
+      if (r.stage === "draft" || r.stage === "verified" || r.paused === 1) {
+        waitingTasks.push(`${r.id}(${r.paused === 1 ? "paused" : r.stage})`);
+      }
+      if (openTasks.length < 10) {
+        const assigns = this.store.db
+          .query<
+            { role: string; session_id: string; status: string },
+            [string]
+          >(
+            "SELECT role, session_id, status FROM assignments WHERE task_id=? AND status IN ('active','offered') ORDER BY role",
+          )
+          .all(r.id);
+        openTasks.push({
+          ...r,
+          roles: assigns.map(
+            (a) =>
+              `${a.role}:${a.session_id}${a.status === "offered" ? "(offered)" : ""}`,
+          ),
+        });
+      }
+    }
+    const unreadRow = this.store.db
+      .query<{ cnt: number }, []>(
+        "SELECT count(*) AS cnt FROM message_deliveries WHERE status='pending'",
+      )
+      .get();
+    const unreadByRoleRows = this.store.db
+      .query<{ role: string | null; cnt: number }, []>(
+        `SELECT a.role AS role, count(*) AS cnt
+         FROM message_deliveries d
+         LEFT JOIN messages m ON m.id=d.message_id
+         LEFT JOIN assignments a ON a.task_id=m.task_id AND a.session_id=d.target_session_id AND a.status IN ('active','offered')
+         WHERE d.status='pending'
+         GROUP BY a.role`,
+      )
+      .all();
+    const unreadByRole: Record<string, number> = {};
+    for (const row of unreadByRoleRows) {
+      const k = row.role ?? "operator";
+      unreadByRole[k] = (unreadByRole[k] ?? 0) + row.cnt;
+    }
+    return {
+      openTasks,
+      stageCounts,
+      waitingTasks,
+      unreadTotal: unreadRow?.cnt ?? 0,
+      unreadByRole,
+    };
+  }
+
   workSubmit(input: {
     task: string;
     summary: string;
@@ -1438,6 +1583,7 @@ export class Engine {
     session: string;
     worktree?: string;
     key?: string;
+    evidencePaths?: string[];
   }): WorkSubmitResult {
     return workSubmit(this.store, input);
   }
@@ -1501,8 +1647,24 @@ export class Engine {
     return checkShow(this.store, runId);
   }
 
+  checkTail(
+    targetId: string,
+    opts?: { lines?: number; stderr?: boolean },
+  ): CheckTailResult {
+    return readCheckTail(this.store, targetId, opts);
+  }
+
   checkRecover(taskId?: string): number {
     return recoverStaleCheckRuns(this.store, taskId);
+  }
+
+  waiveReview(input: {
+    task: string;
+    reason: string;
+    expectedVersion: number;
+    session: string;
+  }): TaskRow {
+    return waiveReview(this.store, input);
   }
 
   evidenceShow(sha256: string, maxLines = 40, offset = 0, maxBytes?: number) {
@@ -1568,7 +1730,24 @@ export class Engine {
     session?: string;
     key?: string;
   }): DeliverTaskResult {
-    return deliverTask(this.store, input);
+    const res = deliverTask(this.store, input);
+    if (!res.replayed && process.env.BITDESK_AUTO_BACKUP !== "0") {
+      try {
+        const backupDir = autoBackupOnDeliver(this.store, res.task.id);
+        return {
+          ...res,
+          outputText: `${res.outputText}\nOK backup=${backupDir}`,
+        };
+      } catch (error) {
+        const msg =
+          error instanceof BitDeskError ? error.code : "BACKUP_FAILED";
+        return {
+          ...res,
+          outputText: `${res.outputText}\nWARN backup_error=${msg}`,
+        };
+      }
+    }
+    return res;
   }
 
   taskPatchNextContext(task: TaskRow) {

@@ -41,6 +41,7 @@ export type RepositoryBindingRow = {
   git_dir: string;
   object_format: "sha1" | "sha256";
   verified_at: string;
+  check_mode: "worktree" | "in-repo";
 };
 
 export type TaskRow = {

@@ -819,6 +819,13 @@ WHEN NOT EXISTS (
 BEGIN SELECT RAISE(ABORT,'check_run scope mismatch across task, contract, work, or snapshot'); END;
 `;
 
+/** Migration 7: project-level check execution mode (worktree vs in-repo). */
+export const MIGRATION_7_CHECK_MODE = `
+ALTER TABLE repository_bindings
+  ADD COLUMN check_mode TEXT NOT NULL DEFAULT 'worktree'
+  CHECK(check_mode IN ('worktree','in-repo'));
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "foundation", sql: INITIAL_SCHEMA },
   { version: 2, name: "contracts", sql: MIGRATION_2_CONTRACTS },
@@ -826,6 +833,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 4, name: "dependencies", sql: MIGRATION_4_DEPENDENCIES },
   { version: 5, name: "timeout_cap_3600", sql: MIGRATION_5_TIMEOUT },
   { version: 6, name: "timeout_unlimited", sql: MIGRATION_6_UNLIMITED_TIMEOUT },
+  { version: 7, name: "project_check_mode", sql: MIGRATION_7_CHECK_MODE },
 ];
 
 export const SCHEMA_VERSION: number =

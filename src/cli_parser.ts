@@ -56,6 +56,8 @@ const ALLOWED = new Set([
   "on",
   "old",
   "new",
+  "checks",
+  "evidence",
 ]);
 
 const BOOLEAN_FLAGS = new Set([
@@ -66,6 +68,8 @@ const BOOLEAN_FLAGS = new Set([
   "approve",
   "reject",
   "in-repo",
+  "detached",
+  "waive-review",
   "full",
   "stdout",
   "stderr",

@@ -20,6 +20,7 @@ import {
   type RoleCategory,
   type TaskStage,
 } from "./role_queues.ts";
+import { preview } from "./validation.ts";
 
 export type ParsedBlock = {
   headers: Map<string, string>;
@@ -582,16 +583,37 @@ export async function handleSimpleRoleCommand(
         "worktree",
         "session",
         "key",
+        "evidence",
         "in-repo",
+        "detached",
       ],
       [2, 3],
     );
+    const hasInRepo = p.bools.has("in-repo");
+    const hasDetached = p.bools.has("detached");
+    if (hasInRepo && hasDetached) {
+      throw new BitDeskError(
+        "USAGE",
+        "Pass either --in-repo or --detached, not both",
+        2,
+      );
+    }
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
     const session = callerSession(p.flags);
     ensureRoleClaimed(engine, taskId, category, session);
     const worktree = p.flags.get("worktree");
     const key = p.flags.get("key");
-    const inRepo = p.bools.has("in-repo");
+    const evidencePaths = p.flags.has("evidence")
+      ? getFlag(p.flags, "evidence")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+    const inRepoOpt = hasInRepo
+      ? { inRepo: true }
+      : hasDetached
+        ? { inRepo: false }
+        : {};
     const submitted = engine.workSubmit({
       task: taskId,
       summary: getFlag(p.flags, "summary"),
@@ -599,6 +621,7 @@ export async function handleSimpleRoleCommand(
       session,
       ...(worktree === undefined ? {} : { worktree }),
       ...(key === undefined ? {} : { key }),
+      ...(evidencePaths === undefined ? {} : { evidencePaths }),
     });
     if (submitted.replayed && submitted.task.stage !== "verifying") {
       return withNotice(engine, category, submitted.outputText, p.flags);
@@ -607,7 +630,7 @@ export async function handleSimpleRoleCommand(
       task: taskId,
       all: true,
       session,
-      ...(inRepo ? { inRepo: true } : {}),
+      ...inRepoOpt,
     });
     if (checked.mode !== "all") {
       throw new BitDeskError("INTERNAL", "Unexpected check result", 9);
@@ -678,6 +701,8 @@ export async function handleSimpleRoleCommand(
         "kind",
         "ref",
         "note",
+        "reason",
+        "waive-review",
         "if-version",
         "if-draft-version",
         "session",
@@ -688,6 +713,32 @@ export async function handleSimpleRoleCommand(
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
     const task = engine.task(taskId);
     const session = actorSession(p.flags);
+    const waiveReview = p.bools.has("waive-review");
+    if (waiveReview) {
+      const reason = getFlag(p.flags, "reason");
+      const verified = engine.waiveReview({
+        task: taskId,
+        reason,
+        expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
+        session,
+      });
+      const key = p.flags.get("key");
+      const delivered = engine.deliverTask({
+        task: taskId,
+        kind: p.flags.get("kind") ?? "handoff",
+        ref: p.flags.get("ref") ?? "HEAD",
+        note: p.flags.get("note") ?? `Review waived: ${reason}`,
+        expectedVersion: verified.version,
+        session,
+        ...(key === undefined ? {} : { key }),
+      });
+      return withNotice(
+        engine,
+        category,
+        `OK waived=${taskId} reason="${preview(reason, 80)}"\n${delivered.outputText}`,
+        p.flags,
+      );
+    }
     const summary = engine.contractSummary(taskId);
     if (task.stage === "draft" || summary.mode === "draft") {
       ensureOrchestratorClaimed(engine, taskId, session);

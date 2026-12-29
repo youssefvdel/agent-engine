@@ -27,7 +27,8 @@ const TOPICS: Record<string, string> = {
   Creates DB (if needed), registers repo, creates task, seals REQ-1 + ACC-1.`,
 
   status: `bk status [--session ID]
-  Show session, active task, and unread inbox count.`,
+  Without --session: operator overview (open tasks by stage, role holders, unread queues, waiting).
+  With --session: session (incl. external_ref), active task, and unread inbox count.`,
 
   next: `bk next [TASK] --session ID [--role ROLE]
   Show the exact next command for your role.`,
@@ -57,7 +58,7 @@ const TOPICS: Record<string, string> = {
   message: `bk message send [--to SESSION] (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]
   Omitting --to auto-routes to the next role holder on your active task.`,
 
-  project: `bk lead project add PATH --name NAME | list [--limit N] [--cursor C]`,
+  project: `bk lead project add PATH --name NAME [--checks worktree|in-repo] | set ID --checks worktree|in-repo | list [--limit N] [--cursor C]`,
 
   agent: `bk agent register --name NAME --provider PROVIDER [--model MODEL] | list`,
 
