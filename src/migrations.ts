@@ -693,11 +693,75 @@ BEGIN
 END;
 `;
 
+/** Migration 5: raise check timeout cap from 600s to 3600s for large suites (e.g. cargo test). */
+export const MIGRATION_5_TIMEOUT = `
+CREATE TABLE contract_draft_checks_v5 (
+  draft_id TEXT NOT NULL REFERENCES contract_drafts(id) ON DELETE CASCADE,
+  check_key TEXT NOT NULL CHECK(length(check_key) BETWEEN 1 AND 40),
+  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
+  argv_json TEXT NOT NULL CHECK(json_valid(argv_json) AND json_type(argv_json)='array' AND json_array_length(argv_json)>0 AND length(argv_json)<=4096),
+  cwd_rel TEXT NOT NULL DEFAULT '.' CHECK(length(cwd_rel) BETWEEN 1 AND 500),
+  timeout_sec INTEGER NOT NULL DEFAULT 60 CHECK(timeout_sec BETWEEN 1 AND 3600),
+  mandatory INTEGER NOT NULL DEFAULT 1 CHECK(mandatory IN (0,1)),
+  req_keys_json TEXT NOT NULL CHECK(json_valid(req_keys_json) AND json_type(req_keys_json)='array' AND length(req_keys_json)<=2048),
+  PRIMARY KEY(draft_id,check_key)
+) STRICT;
+INSERT INTO contract_draft_checks_v5(draft_id,check_key,title,argv_json,cwd_rel,timeout_sec,mandatory,req_keys_json)
+  SELECT draft_id,check_key,title,argv_json,cwd_rel,timeout_sec,mandatory,req_keys_json FROM contract_draft_checks;
+DROP TABLE contract_draft_checks;
+ALTER TABLE contract_draft_checks_v5 RENAME TO contract_draft_checks;
+
+CREATE TRIGGER guard_contract_draft_check_insert BEFORE INSERT ON contract_draft_checks
+WHEN (SELECT status FROM contract_drafts WHERE id=NEW.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_contract_draft_check_update BEFORE UPDATE ON contract_draft_checks
+WHEN (SELECT status FROM contract_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+CREATE TRIGGER guard_contract_draft_check_delete BEFORE DELETE ON contract_draft_checks
+WHEN (SELECT status FROM contract_drafts WHERE id=OLD.draft_id)<>'editing'
+BEGIN SELECT RAISE(ABORT,'draft not editable'); END;
+
+CREATE TABLE acceptance_checks_v5 (
+  id TEXT NOT NULL PRIMARY KEY,
+  contract_id TEXT NOT NULL REFERENCES contracts(id) ON DELETE RESTRICT,
+  check_key TEXT NOT NULL CHECK(length(check_key) BETWEEN 1 AND 40),
+  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
+  argv_json TEXT NOT NULL CHECK(json_valid(argv_json) AND json_type(argv_json)='array' AND json_array_length(argv_json)>0 AND length(argv_json)<=4096),
+  cwd_rel TEXT NOT NULL DEFAULT '.' CHECK(length(cwd_rel) BETWEEN 1 AND 500),
+  timeout_sec INTEGER NOT NULL CHECK(timeout_sec BETWEEN 1 AND 3600),
+  mandatory INTEGER NOT NULL CHECK(mandatory IN (0,1)),
+  definition_sha256 TEXT NOT NULL CHECK(length(definition_sha256)=64),
+  UNIQUE(contract_id,check_key),
+  UNIQUE(contract_id,id)
+) STRICT;
+INSERT INTO acceptance_checks_v5(id,contract_id,check_key,title,argv_json,cwd_rel,timeout_sec,mandatory,definition_sha256)
+  SELECT id,contract_id,check_key,title,argv_json,cwd_rel,timeout_sec,mandatory,definition_sha256 FROM acceptance_checks;
+DROP TRIGGER guard_check_run_scope;
+DROP TABLE acceptance_checks;
+ALTER TABLE acceptance_checks_v5 RENAME TO acceptance_checks;
+
+CREATE TRIGGER immutable_check_update BEFORE UPDATE ON acceptance_checks BEGIN SELECT RAISE(ABORT,'immutable check'); END;
+CREATE TRIGGER immutable_check_delete BEFORE DELETE ON acceptance_checks BEGIN SELECT RAISE(ABORT,'immutable check'); END;
+CREATE TRIGGER guard_check_run_scope BEFORE INSERT ON check_runs
+WHEN NOT EXISTS (
+  SELECT 1 FROM acceptance_checks ac
+  JOIN artifacts a ON a.id=NEW.work_artifact_id
+  WHERE ac.id=NEW.check_id
+    AND ac.contract_id=NEW.contract_id
+    AND a.task_id=NEW.task_id
+    AND a.kind='work'
+    AND a.contract_id=NEW.contract_id
+    AND a.snapshot_id=NEW.snapshot_id
+)
+BEGIN SELECT RAISE(ABORT,'check_run scope mismatch across task, contract, work, or snapshot'); END;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "foundation", sql: INITIAL_SCHEMA },
   { version: 2, name: "contracts", sql: MIGRATION_2_CONTRACTS },
   { version: 3, name: "workflow", sql: MIGRATION_3_WORKFLOW },
   { version: 4, name: "dependencies", sql: MIGRATION_4_DEPENDENCIES },
+  { version: 5, name: "timeout_cap_3600", sql: MIGRATION_5_TIMEOUT },
 ];
 
 export const SCHEMA_VERSION: number =

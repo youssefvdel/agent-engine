@@ -281,56 +281,71 @@ export class Store {
 
     // Create an online backup before altering any existing database.
     const backupPath = before > 0 ? this.backup(`v${before}`) : null;
-
-    this.write(() => {
-      const current = migrationVersion(this.db);
-      if (current > SCHEMA_VERSION) {
+    const needsFkOff = pending.some((m) => m.version === 5);
+    if (needsFkOff) this.db.exec("PRAGMA foreign_keys=OFF");
+    try {
+      this.write(() => {
+        const current = migrationVersion(this.db);
+        if (current > SCHEMA_VERSION) {
+          throw new BitDeskError(
+            "SCHEMA_MISMATCH",
+            `Database schema ${current} is newer than supported ${SCHEMA_VERSION}`,
+            9,
+          );
+        }
+        if (current > 0) assertMigrationChecksums(this.db, current);
+        const todo = MIGRATIONS.filter((m) => m.version > current);
+        const timestamp = utc();
+        for (const m of todo) {
+          this.db.exec(m.sql);
+          if (m.version === 1) {
+            this.db
+              .query(
+                "INSERT INTO installation (singleton,id,created_at) VALUES (1,?,?)",
+              )
+              .run(makeId("I"), timestamp);
+            this.db
+              .query(
+                "INSERT INTO agents (id,display_name,provider,created_at) VALUES (?,?,?,?)",
+              )
+              .run(OPERATOR_AGENT, "Local operator", "local", timestamp);
+            this.db
+              .query(
+                "INSERT INTO sessions (id,agent_id,adapter,status,created_at,last_seen_at) VALUES (?,?,'cli','active',?,?)",
+              )
+              .run(OPERATOR_SESSION, OPERATOR_AGENT, timestamp, timestamp);
+          }
+          this.db
+            .query(
+              "INSERT INTO schema_migrations (version,checksum,installed_at) VALUES (?,?,?)",
+            )
+            .run(m.version, digest(m.sql), timestamp);
+          this.db.exec(`PRAGMA user_version=${m.version}`);
+          this.db
+            .query(
+              "INSERT INTO events (task_id,actor_session_id,type,payload_json,created_at) VALUES (NULL,?,?,?,?)",
+            )
+            .run(
+              OPERATOR_SESSION,
+              m.version === 1 ? "system.initialized" : "system.migrated",
+              JSON.stringify({ version: m.version, name: m.name }),
+              timestamp,
+            );
+        }
+      });
+    } finally {
+      if (needsFkOff) this.db.exec("PRAGMA foreign_keys=ON");
+    }
+    if (needsFkOff) {
+      const fkErrs = this.db.query("PRAGMA foreign_key_check").all();
+      if (fkErrs.length > 0) {
         throw new BitDeskError(
           "SCHEMA_MISMATCH",
-          `Database schema ${current} is newer than supported ${SCHEMA_VERSION}`,
+          `Foreign key check failed after migration 5 (${fkErrs.length} error(s))`,
           9,
         );
       }
-      if (current > 0) assertMigrationChecksums(this.db, current);
-      const todo = MIGRATIONS.filter((m) => m.version > current);
-      const timestamp = utc();
-      for (const m of todo) {
-        this.db.exec(m.sql);
-        if (m.version === 1) {
-          this.db
-            .query(
-              "INSERT INTO installation (singleton,id,created_at) VALUES (1,?,?)",
-            )
-            .run(makeId("I"), timestamp);
-          this.db
-            .query(
-              "INSERT INTO agents (id,display_name,provider,created_at) VALUES (?,?,?,?)",
-            )
-            .run(OPERATOR_AGENT, "Local operator", "local", timestamp);
-          this.db
-            .query(
-              "INSERT INTO sessions (id,agent_id,adapter,status,created_at,last_seen_at) VALUES (?,?,'cli','active',?,?)",
-            )
-            .run(OPERATOR_SESSION, OPERATOR_AGENT, timestamp, timestamp);
-        }
-        this.db
-          .query(
-            "INSERT INTO schema_migrations (version,checksum,installed_at) VALUES (?,?,?)",
-          )
-          .run(m.version, digest(m.sql), timestamp);
-        this.db.exec(`PRAGMA user_version=${m.version}`);
-        this.db
-          .query(
-            "INSERT INTO events (task_id,actor_session_id,type,payload_json,created_at) VALUES (NULL,?,?,?,?)",
-          )
-          .run(
-            OPERATOR_SESSION,
-            m.version === 1 ? "system.initialized" : "system.migrated",
-            JSON.stringify({ version: m.version, name: m.name }),
-            timestamp,
-          );
-      }
-    });
+    }
 
     return {
       from: before,

@@ -39,33 +39,24 @@ Instead of writing large YAML handoff documents (`~112 KB` / `~28k` tokens for o
 ## Example two-agent patch & feature flow
 
 ```sh
-bk init
-bk project add . --name "My application"
-
+# Inside any Git repo (auto-inits DB, auto-detects repo, auto-gens short IDs T-1, A-1, S-1):
 bk agent register --name "OpenCode builder" --provider opencode --model weak-model
 bk agent register --name "External judge" --provider external --model strong-model
-bk session start --agent A-<builder-id>
-bk session start --agent A-<judge-id>
+bk session start --agent A-1
+bk session start --agent A-2
 
-bk task new --project P-<project-id> --title "Fix authentication" --goal "Handle expired credentials" --lane patch
-bk contract start T-<task-id>
-bk contract req add T-<task-id> --key REQ-1 --title "Handle expiry" --text "Reject expired tokens" --if-draft-version 0
-bk contract check add T-<task-id> --key ACC-1 --title "Auth tests" --reqs REQ-1 --if-draft-version 1 -- bun test tests/auth.test.ts
-bk contract seal T-<task-id> --if-draft-version 2 --if-version 0
+# Fast patch lane (1 command to create + seal REQ-1 & ACC-1):
+bk lead start --title "Fix authentication" --goal "Handle expired credentials" -- bun test tests/auth.test.ts
 
-bk task assign T-<task-id> --to S-<builder-session> --role builder --if-version 1
-bk task claim T-<task-id> --role builder --session S-<builder-session>
-bk task assign T-<task-id> --to S-<judge-session> --role judge --if-version 3
-bk task claim T-<task-id> --role judge --session S-<judge-session>
+# Builder commits clean Git changes, submits snapshot + runs checks (auto-claims builder role):
+bk build finish --summary "Reject expired tokens" --session S-1
 
-# Builder commits clean Git changes, submits work, and runs checks in a detached worktree:
-bk work submit T-<task-id> --summary "Reject expired tokens" --if-version 5 --session S-<builder-session>
-bk check run T-<task-id> --all --session S-<builder-session>
-
-# Independent judge (distinct agent_id) approves, and operator delivers:
-bk review approve W-<work-id> --note "Verified checks and diff" --if-version 7 --session S-<judge-session>
-bk task deliver T-<task-id> --kind handoff --ref main --note "Shipped" --if-version 8
+# Independent judge (distinct agent_id) approves, and lead delivers (auto-claims judge role):
+bk review finish --approve --note "Verified checks and diff" --session S-2
+bk lead finish --kind merge --ref main --note "Shipped"
 ```
+
+*(See [docs/COMMANDS.md](docs/COMMANDS.md) for the full minimal CLI and `bk lead contract` multi-requirement workflows. Roles auto-claim on first `add`/`edit`/`finish`; `--role` accepts both `orchestrator`/`explorer`/`planner`/`builder`/`judge` and short aliases `lead`/`explore`/`plan`/`build`/`review`.)*
 
 ### Compact protocol
 

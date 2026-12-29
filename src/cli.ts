@@ -245,7 +245,7 @@ function dispatchCore(
               timeoutSec: nonnegativeInteger(
                 getFlag(p.flags, "timeout"),
                 "timeout",
-                600,
+                3600,
               ),
             }
           : {}),

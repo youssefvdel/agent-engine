@@ -72,15 +72,31 @@ export function identifier(value: unknown, label: string): string {
   return value;
 }
 
+const ROLE_ALIASES: Record<string, Role> = {
+  lead: "orchestrator",
+  explore: "explorer",
+  plan: "planner",
+  build: "builder",
+  review: "judge",
+};
+
 export function role(value: unknown): Role {
-  if (typeof value !== "string" || !ROLES.some((x) => x === value)) {
+  if (typeof value !== "string") {
     throw new BitDeskError(
       "INVALID_INPUT",
-      "role must be orchestrator, explorer, planner, builder or judge",
+      "role must be orchestrator (lead), explorer, planner, builder or judge",
       2,
     );
   }
-  return value as Role;
+  const normalized = ROLE_ALIASES[value] ?? value;
+  if (!ROLES.some((x) => x === normalized)) {
+    throw new BitDeskError(
+      "INVALID_INPUT",
+      "role must be orchestrator (lead), explorer, planner, builder or judge",
+      2,
+    );
+  }
+  return normalized as Role;
 }
 
 export function nonnegativeInteger(

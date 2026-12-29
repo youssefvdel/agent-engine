@@ -166,7 +166,7 @@ echo "PASS feature lane E2E: explore -> plan -> reject -> resolve -> approve -> 
 DOC_ORIG="$("$EXE" doctor)"
 [[ "$DOC_ORIG" == *"integrity=ok fks=0"* && "$DOC_ORIG" == *"repos=1/1 perms=ok stale_runs=0"* ]]
 BACKUP_OUT="$("$EXE" backup --out "$TEMP/backup-smoke")"
-[[ "$BACKUP_OUT" == *"OK backup=$TEMP/backup-smoke schema=4"* ]]
+[[ "$BACKUP_OUT" == *"OK backup=$TEMP/backup-smoke schema=5"* ]]
 RESTORE_HOME="$TEMP/restored-home"
 [[ "$("$EXE" init --home "$RESTORE_HOME")" == OK* ]]
 printf 'stale-wal' > "$RESTORE_HOME/bitdesk.sqlite-wal"
@@ -174,7 +174,7 @@ printf 'stale-shm' > "$RESTORE_HOME/bitdesk.sqlite-shm"
 if "$EXE" restore "$TEMP/backup-smoke" --home "$RESTORE_HOME" > "$TEMP/restore-fail.out" 2>&1; then
   echo "unexpected success for unforced restore over existing DB" >&2; exit 1
 fi
-[[ "$("$EXE" restore "$TEMP/backup-smoke" --force --home "$RESTORE_HOME")" == "OK restored=$RESTORE_HOME schema=4"* ]]
+[[ "$("$EXE" restore "$TEMP/backup-smoke" --force --home "$RESTORE_HOME")" == "OK restored=$RESTORE_HOME schema=5"* ]]
 [[ ! -e "$RESTORE_HOME/bitdesk.sqlite-wal" && ! -e "$RESTORE_HOME/bitdesk.sqlite-shm" ]]
 DOC_RESTORED="$("$EXE" doctor --home "$RESTORE_HOME")"
 [[ "$DOC_RESTORED" == "$DOC_ORIG" ]]

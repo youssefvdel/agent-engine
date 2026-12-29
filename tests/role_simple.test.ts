@@ -968,3 +968,102 @@ test("OpenCode-style edit updates draft req/check/explore/plan/review items clea
   expect(rfEdited).toContain(`OK edited finding=${rfId}`);
   expect(rfEdited).toContain("severity=minor");
 });
+
+test("orchestrator auto-claims offered role, --role lead alias works, and check timeout supports 1500s (max 3600s)", async () => {
+  const f = makeFixture();
+  const aLead = f.engine.registerAgent({ name: "lead", provider: "local" });
+  const sLead = f.engine.startSession({ agent: aLead.id, adapter: "cli" }).id;
+  const project = f.engine.ensureProject({ path: f.repo });
+  const taskOut = await dispatchAsync(
+    [
+      "lead",
+      "task",
+      "new",
+      "--project",
+      project.id,
+      "--title",
+      "Long cargo test",
+      "--goal",
+      "Allow 1500s timeout and orchestrator auto-claim",
+      "--lane",
+      "patch",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(taskOut)![1]!;
+
+  // `--role lead` alias works for assigning orchestrator.
+  const assigned = await dispatchAsync(
+    ["lead", "task", "assign", taskId, "--to", sLead, "--role", "lead"],
+    f.home,
+  );
+  expect(assigned).toContain("role=orchestrator");
+  expect(assigned).toContain("status=offered");
+
+  // Running `bk lead contract start` with --session S-lead auto-claims the offered orchestrator role!
+  const cs = await dispatchAsync(
+    ["lead", "contract", "start", taskId, "--session", sLead],
+    f.home,
+  );
+  expect(cs).toContain("status=editing");
+  await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "req",
+      "add",
+      taskId,
+      "--text",
+      "Run cargo test",
+      "--session",
+      sLead,
+    ],
+    f.home,
+  );
+
+  // 1500s check timeout succeeds (was blocked at 600s); 3601s is rejected.
+  const ck = await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "check",
+      "add",
+      taskId,
+      "--timeout",
+      "1500",
+      "--session",
+      sLead,
+      "--",
+      "echo",
+      "cargo",
+    ],
+    f.home,
+  );
+  expect(ck).toContain("key=ACC-1");
+  await expect(
+    dispatchAsync(
+      [
+        "lead",
+        "contract",
+        "check",
+        "add",
+        taskId,
+        "--timeout",
+        "3601",
+        "--session",
+        sLead,
+        "--",
+        "echo",
+        "too-long",
+      ],
+      f.home,
+    ),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+
+  // Sealing via `bk lead finish --session S-lead` succeeds cleanly!
+  const sealed = await dispatchAsync(
+    ["lead", "finish", taskId, "--session", sLead],
+    f.home,
+  );
+  expect(sealed).toContain("stage=building");
+});

@@ -14,6 +14,7 @@ import {
 import type { Engine } from "./engine.ts";
 import { BitDeskError } from "./errors.ts";
 import type { TaskRow } from "./model.ts";
+import { ensureOrchestratorClaimed } from "./role_simple.ts";
 import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
 
 export function formatTaskNext(
@@ -166,9 +167,12 @@ function handleContract(
       throw new BitDeskError("USAGE", "--if-version requires --revise", 2);
     }
     const waive = p.flags.get("waive-research");
+    const taskId = chooseTask(p.words, p.flags);
+    const session = actorSession(p.flags);
+    ensureOrchestratorClaimed(engine, taskId, session);
     const r = engine.startContractDraft({
-      task: chooseTask(p.words, p.flags),
-      session: actorSession(p.flags),
+      task: taskId,
+      session,
       ...(waive === undefined ? {} : { waiveResearchReason: waive }),
       ...(revise
         ? {
@@ -202,9 +206,11 @@ function handleContract(
       [2, 3],
     );
     const taskId = resolveTask(engine, p.words, p.flags);
+    const session = actorSession(p.flags);
+    ensureOrchestratorClaimed(engine, taskId, session);
     const r = engine.sealContract({
       task: taskId,
-      session: actorSession(p.flags),
+      session,
       expectedDraftVersion: resolveContractDraftVersion(
         engine,
         taskId,
@@ -249,9 +255,11 @@ function handleContract(
       key = `REQ-${n}`;
     }
     const title = p.flags.get("title") ?? detail.split("\n")[0]!.slice(0, 80);
+    const session = actorSession(p.flags);
+    ensureOrchestratorClaimed(engine, taskArg, session);
     const r = engine.addContractRequirement({
       task: taskArg,
-      session: actorSession(p.flags),
+      session,
       key,
       title,
       detail,
@@ -270,9 +278,11 @@ function handleContract(
   if (action === "req" && sub === "remove") {
     verifyFlags(p, ["task", "session", "key", "if-draft-version"], [3, 4]);
     usage(taskArg !== undefined, "Missing task ID");
+    const session = actorSession(p.flags);
+    ensureOrchestratorClaimed(engine, taskArg, session);
     const r = engine.removeContractRequirement({
       task: taskArg,
-      session: actorSession(p.flags),
+      session,
       key: getFlag(p.flags, "key"),
       ...(p.flags.has("if-draft-version")
         ? {
@@ -307,9 +317,11 @@ function handleContract(
     const text = p.flags.get("text");
     const oldText = p.flags.get("old");
     const newText = p.flags.get("new");
+    const session = actorSession(p.flags);
+    ensureOrchestratorClaimed(engine, taskArg, session);
     const r = engine.editContractRequirement({
       task: taskArg,
-      session: actorSession(p.flags),
+      session,
       key,
       ...(title === undefined ? {} : { title }),
       ...(text === undefined ? {} : { text }),
@@ -365,9 +377,11 @@ function handleContract(
         : [];
     const title =
       p.flags.get("title") ?? (p.passthrough.join(" ").slice(0, 80) || key);
+    const session = actorSession(p.flags);
+    ensureOrchestratorClaimed(engine, taskArg, session);
     const r = engine.addContractCheck({
       task: taskArg,
-      session: actorSession(p.flags),
+      session,
       key,
       title,
       argv: p.passthrough,
@@ -378,7 +392,7 @@ function handleContract(
             timeoutSec: nonnegativeInteger(
               getFlag(p.flags, "timeout"),
               "timeout",
-              600,
+              3600,
             ),
           }
         : {}),
@@ -397,9 +411,11 @@ function handleContract(
   if (action === "check" && sub === "remove") {
     verifyFlags(p, ["task", "session", "key", "if-draft-version"], [3, 4]);
     usage(taskArg !== undefined, "Missing task ID");
+    const session = actorSession(p.flags);
+    ensureOrchestratorClaimed(engine, taskArg, session);
     const r = engine.removeContractCheck({
       task: taskArg,
-      session: actorSession(p.flags),
+      session,
       key: getFlag(p.flags, "key"),
       ...(p.flags.has("if-draft-version")
         ? {
@@ -438,9 +454,11 @@ function handleContract(
           .map((s) => s.trim())
           .filter(Boolean)
       : undefined;
+    const session = actorSession(p.flags);
+    ensureOrchestratorClaimed(engine, taskArg, session);
     const r = engine.editContractCheck({
       task: taskArg,
-      session: actorSession(p.flags),
+      session,
       key,
       ...(title === undefined ? {} : { title }),
       ...(p.passthrough.length > 0 ? { argv: p.passthrough } : {}),
@@ -451,7 +469,7 @@ function handleContract(
             timeoutSec: nonnegativeInteger(
               getFlag(p.flags, "timeout"),
               "timeout",
-              600,
+              3600,
             ),
           }
         : {}),

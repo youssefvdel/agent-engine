@@ -8,6 +8,7 @@ import {
   verifyFlags,
   type Parsed,
 } from "./cli_parser.ts";
+import { OPERATOR_SESSION } from "./db.ts";
 import type { Engine } from "./engine.ts";
 import { BitDeskError } from "./errors.ts";
 import {
@@ -117,6 +118,47 @@ function currentReviewArtifactId(engine: Engine, taskId: string): string {
     `No artifact awaiting review in stage ${task.stage}`,
     4,
   );
+}
+
+/**
+ * Promotes an offered `orchestrator` assignment or self-claims an unassigned
+ * one for `sessionId` on `taskId`. Safe no-op for `S-operator` or when the
+ * caller already holds another active role (e.g. `planner`) on the task.
+ */
+export function ensureOrchestratorClaimed(
+  engine: Engine,
+  taskId: string,
+  sessionId: string,
+): void {
+  if (sessionId === OPERATOR_SESSION) return;
+  const existing = engine.store.db
+    .query<{ status: string; session_id: string }, [string]>(
+      `SELECT status, session_id FROM assignments
+       WHERE task_id=? AND role='orchestrator' AND status IN ('active','offered')
+       ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC
+       LIMIT 1`,
+    )
+    .get(taskId);
+  if (existing?.status === "offered" && existing.session_id === sessionId) {
+    engine.claim({ task: taskId, session: sessionId, role: "orchestrator" });
+    return;
+  }
+  if (!existing) {
+    const otherLive = engine.store.db
+      .query<{ role: string }, [string, string]>(
+        `SELECT role FROM assignments
+         WHERE task_id=? AND session_id=? AND role<>'orchestrator' AND status IN ('active','offered')
+         LIMIT 1`,
+      )
+      .get(taskId, sessionId);
+    if (!otherLive) {
+      engine.claimOrSelfAssign({
+        task: taskId,
+        session: sessionId,
+        role: "orchestrator",
+      });
+    }
+  }
 }
 
 /**
@@ -637,6 +679,7 @@ export async function handleSimpleRoleCommand(
     const task = engine.task(taskId);
     const session = actorSession(p.flags);
     if (task.stage === "draft") {
+      ensureOrchestratorClaimed(engine, taskId, session);
       const r = engine.sealContract({
         task: taskId,
         session,
