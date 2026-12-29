@@ -23,6 +23,19 @@ Instead of passing bulky YAML handoff files or long chat transcripts between mod
 
 ## Quick Start
 
+### Install (Linux x86_64)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/youssefvdel/bitdesk/main/install.sh | sh
+```
+
+- Installs `bk` (and `bitdesk` alias) to `~/.local/bin` and verifies SHA-256.
+- Pin a version: `BITDESK_VERSION=v0.0.1 curl -fsSL https://raw.githubusercontent.com/youssefvdel/bitdesk/main/install.sh | sh`
+- Custom location: `BITDESK_INSTALL_DIR=/usr/local/bin ...`
+- Manual downloads: [GitHub Releases](https://github.com/youssefvdel/bitdesk/releases/latest)
+
+### Build from source
+
 Requires [Bun](https://bun.sh) ≥ 1.5 and Git.
 
 ```sh
