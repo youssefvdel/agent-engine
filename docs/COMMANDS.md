@@ -11,11 +11,11 @@
 | **`bk explore`** | `inbox`, `add` *(`--text`; separate multiple with `---`)*, `edit <KEY>` *(`--text` or `--old`/`--new`)*, `finish` *(→ `plan`)* |
 | **`bk plan`** | `inbox`, `add` *(`--text`; separate multiple with `---`)*, `edit <KEY>` *(`--text` or `--old`/`--new`)*, `finish` *(→ `review`)* |
 | **`bk build`** | `inbox`, `finish` *(submit + run checks + `--evidence f1,f2` + `--in-repo`\|`--detached`)*, `check (run\|list\|tail\|recover)` |
-| **`bk review`** | `inbox`, `show <PL-*\|W-*>`, `add` *(finding)*, `edit <RF-ID>` *(`--text` or `--old`/`--new`)*, `resolve`, `finish (--approve\|--reject)` |
+| **`bk review`** | `inbox`, `show <PL-*\|W-*>`, `findings <T-*\|W-*>`, `add` *(finding)*, `edit <RF-ID>` *(`--text` or `--old`/`--new`)*, `resolve`, `finish (--approve\|--reject)` |
 
 ## Shared Core
 
-`status` · `next` · `show <ID>` *(`T-`, `P-`, `C-`, `CD-`, `RS-`, `RD-`, `PL-`, `W-`, `CR- [--stdout|--stderr]`, `M-`, `sha/prefix` with `--lines` up to 5000 & `--offset`)* · `log` · `inbox [ack]` · `message send` *(`--to` auto-routes)* · `agent (register\|list)` · `session (start\|status\|close)` · `web` · ops (`init`, `migrate`, `doctor`, `backup`, `restore`, `help`, `version`)
+`brief [TASK]` *(`<=40 lines`, plain text, `--since`)* · `status` · `next` · `show <ID>` *(`T-`, `P-`, `C-`, `CD-`, `RS-`, `RD-`, `PL-`, `W-`, `CR- [--stdout|--stderr]`, `M-`, `sha/prefix` with `--lines`/`--offset`/`--out`)* · `export <T-*> --out <FILE>` · `import <FILE>` · `log` · `watch [TASK]` *(`--since`, `--timeout`, `--json` NDJSON)* · `inbox [ack]` *(`--wait`, `--timeout`)* · `message send` *(`--to` auto-routes or `role:ROLE`, `--file f1,f2`)* · `agent (register\|list)` · `session (start\|status\|close)` · `web` · ops (`init`, `migrate`, `doctor`, `backup`, `restore`, `help`, `version`). Opt-in `--json` (minified single-line) on `next`, `status`, `inbox`, `log`, `check list`, `check tail`, `review findings`, and role `inbox`.
 
 ## Automatic Behavior (zero extra LLM steps)
 

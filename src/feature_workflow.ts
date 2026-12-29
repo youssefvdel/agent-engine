@@ -250,7 +250,7 @@ export function researchSubmit(
 ): ResearchSubmitResult {
   const taskId = identifier(input.task, "task");
   const sessionId = identifier(input.session, "session");
-  const summary = nonempty(input.summary, "research summary", 2000);
+  const summary = nonempty(input.summary, "research summary", 12_000);
   const expectedVer = nonnegativeInteger(input.expectedVersion, "if-version");
   const expectedDraftVer =
     input.expectedDraftVersion === undefined
@@ -398,7 +398,7 @@ export function researchSubmit(
         revision,
         task.current_contract_id,
         session.id,
-        summary,
+        summary.length > 2000 ? summary.slice(0, 2000) : summary,
         bodyJson,
         bodySha256,
         stamp,
@@ -694,7 +694,7 @@ export function planSubmit(
 ): PlanSubmitResult {
   const taskId = identifier(input.task, "task");
   const sessionId = identifier(input.session, "session");
-  const summary = nonempty(input.summary, "plan summary", 2000);
+  const summary = nonempty(input.summary, "plan summary", 12_000);
   const expectedVer = nonnegativeInteger(input.expectedVersion, "if-version");
   const expectedDraftVer =
     input.expectedDraftVersion === undefined
@@ -869,7 +869,7 @@ export function planSubmit(
         revision,
         task.current_contract_id,
         session.id,
-        summary,
+        summary.length > 2000 ? summary.slice(0, 2000) : summary,
         bodyJson,
         bodySha256,
         stamp,

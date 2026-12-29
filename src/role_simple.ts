@@ -20,7 +20,8 @@ import {
   type RoleCategory,
   type TaskStage,
 } from "./role_queues.ts";
-import { preview } from "./validation.ts";
+import { preview, resolveTextInput } from "./validation.ts";
+import { attachMessageFiles, MAX_SUMMARY_LENGTH } from "./handoff.ts";
 
 export type ParsedBlock = {
   headers: Map<string, string>;
@@ -364,7 +365,11 @@ export function handleSimpleRoleAdd(
 
   // --- REVIEW ---
   if (category === "review") {
-    verifyFlags(p, ["task", "severity", "req", "text", "session"], [2, 3]);
+    verifyFlags(
+      p,
+      ["task", "severity", "req", "text", "file", "session"],
+      [2, 3],
+    );
     const session = callerSession(p.flags);
     const rawTarget = p.words[2];
     let artifactId: string;
@@ -384,17 +389,32 @@ export function handleSimpleRoleAdd(
       ensureRoleClaimed(engine, taskId, category, session);
       artifactId = currentReviewArtifactId(engine, taskId);
     }
+    let attSuffix = "";
+    if (p.flags.has("file")) {
+      const filePaths = getFlag(p.flags, "file")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const attached = attachMessageFiles(engine.store, filePaths);
+      attSuffix = attached
+        .map(
+          (a) => `\n[attachment:${a.name} sha=${a.sha256} bytes=${a.byteSize}]`,
+        )
+        .join("");
+    }
     const blocks = parseAddBlocks(getFlag(p.flags, "text"));
     const findingIds: string[] = [];
     let lastSeverity = "";
-    for (const b of blocks) {
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i]!;
       const severity =
         b.headers.get("severity") ?? p.flags.get("severity") ?? "major";
       const reqKey = b.headers.get("req") ?? p.flags.get("req");
+      const text = i === blocks.length - 1 ? `${b.body}${attSuffix}` : b.body;
       const r = engine.reviewFindingAdd({
         artifactId,
         severity,
-        text: b.body,
+        text,
         ...(reqKey === undefined ? {} : { reqKey }),
         session,
       });
@@ -541,14 +561,24 @@ export async function handleSimpleRoleCommand(
   if (action !== "finish") return null;
 
   if (category === "explore" && action === "finish") {
-    verifyFlags(p, ["task", "summary", "if-version", "session", "key"], [2, 3]);
+    verifyFlags(
+      p,
+      ["task", "summary", "summary-file", "if-version", "session", "key"],
+      [2, 3],
+    );
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
     const session = actorSession(p.flags);
     ensureRoleClaimed(engine, taskId, category, session);
+    const summary = resolveTextInput(
+      p.flags.get("summary"),
+      p.flags.get("summary-file"),
+      "research summary",
+      MAX_SUMMARY_LENGTH,
+    );
     const key = p.flags.get("key");
     const r = engine.researchSubmit({
       task: taskId,
-      summary: getFlag(p.flags, "summary"),
+      summary,
       expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
       session,
       ...(key === undefined ? {} : { key }),
@@ -557,14 +587,24 @@ export async function handleSimpleRoleCommand(
   }
 
   if (category === "plan" && action === "finish") {
-    verifyFlags(p, ["task", "summary", "if-version", "session", "key"], [2, 3]);
+    verifyFlags(
+      p,
+      ["task", "summary", "summary-file", "if-version", "session", "key"],
+      [2, 3],
+    );
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
     const session = actorSession(p.flags);
     ensureRoleClaimed(engine, taskId, category, session);
+    const summary = resolveTextInput(
+      p.flags.get("summary"),
+      p.flags.get("summary-file"),
+      "plan summary",
+      MAX_SUMMARY_LENGTH,
+    );
     const key = p.flags.get("key");
     const r = engine.planSubmit({
       task: taskId,
-      summary: getFlag(p.flags, "summary"),
+      summary,
       expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
       session,
       ...(key === undefined ? {} : { key }),
@@ -579,6 +619,7 @@ export async function handleSimpleRoleCommand(
       [
         "task",
         "summary",
+        "summary-file",
         "if-version",
         "worktree",
         "session",
@@ -601,6 +642,12 @@ export async function handleSimpleRoleCommand(
     const taskId = resolveTaskForRole(engine, category, p.words, p.flags);
     const session = callerSession(p.flags);
     ensureRoleClaimed(engine, taskId, category, session);
+    const summary = resolveTextInput(
+      p.flags.get("summary"),
+      p.flags.get("summary-file"),
+      "work summary",
+      MAX_SUMMARY_LENGTH,
+    );
     const worktree = p.flags.get("worktree");
     const key = p.flags.get("key");
     const evidencePaths = p.flags.has("evidence")
@@ -616,7 +663,7 @@ export async function handleSimpleRoleCommand(
         : {};
     const submitted = engine.workSubmit({
       task: taskId,
-      summary: getFlag(p.flags, "summary"),
+      summary,
       expectedVersion: resolveTaskVersion(engine, taskId, p.flags),
       session,
       ...(worktree === undefined ? {} : { worktree }),

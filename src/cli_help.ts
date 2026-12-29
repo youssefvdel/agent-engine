@@ -9,12 +9,16 @@ Roles (every role uses: inbox · add · edit · finish):
   review   inbox | add | edit | resolve | finish (--approve|--reject) | show
 
 Core:
-  next [TASK]    Show your single next action
-  status         Show session, active task & unread count
+  brief [TASK]   One-command plain-text handoff brief (<=40 lines, --since <seq|iso>)
+  next [TASK]    Show your single next action (--json minified)
+  status         Operator overview or session status (--json minified)
   show <ID>      Inspect any ID (T-*, P-*, C-*, CD-*, RS-*, RD-*, PL-*, W-*, CR-*, M-*, sha)
-  log [TASK]     Show task event history
-  inbox [ack]    Read or acknowledge messages
-  message send   Message next role (--to optional)
+  export <TASK>  Export self-contained task bundle (--out FILE)
+  import <FILE>  Import task bundle into current DB
+  log [TASK]     Show task event history (--json minified)
+  watch [TASK]   Wait for new events (--since N, --timeout SEC, --json NDJSON)
+  inbox [ack]    Read (--wait, --timeout SEC, --json minified) or ack messages
+  message send   Message session or role:ROLE (--file f1,f2)
   agent          register | list
   session        start | status | close
   web            Local read-only dashboard
@@ -33,8 +37,8 @@ const TOPICS: Record<string, string> = {
   next: `bk next [TASK] --session ID [--role ROLE]
   Show the exact next command for your role.`,
 
-  show: `bk show <ID> [--session ID] [--step KEY] [--lines N] [--offset N] [--stdout|--stderr]
-  Inspect T-* (task), P-* (project), C-*/CD-* (contract), RS-*/RD-* (research), PL-* (plan), W-* (work), CR-* (check, --stdout/--stderr), M-* (msg), or object sha/prefix (>=7 hex).`,
+  show: `bk show <ID> [--session ID] [--step KEY] [--lines N] [--offset N] [--stdout|--stderr] [--out FILE]
+  Inspect T-* (task), P-* (project), C-*/CD-* (contract), RS-*/RD-* (research), PL-* (plan), W-* (work + open findings), CR-* (check, --stdout/--stderr), M-* (msg), or object sha/prefix (>=7 hex; --out writes blob).`,
 
   log: `bk log [TASK] [--session ID] [--limit N] [--cursor C]
   Show recent events for a task.`,
@@ -55,8 +59,8 @@ const TOPICS: Record<string, string> = {
   inbox: `bk inbox [--session ID] [--limit N] [--cursor C]
   bk inbox ack MESSAGE --session ID`,
 
-  message: `bk message send [--to SESSION] (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]
-  Omitting --to auto-routes to the next role holder on your active task.`,
+  message: `bk message send [--to SESSION|role:ROLE] (--text TEXT | --text-file F) [--file f1,f2] --session ID [--task ID] [--key KEY]
+  Omitting --to auto-routes to the next role holder; --to role:builder|judge|... resolves active/offered holder.`,
 
   project: `bk lead project add PATH --name NAME [--checks worktree|in-repo] | set ID --checks worktree|in-repo | list [--limit N] [--cursor C]`,
 

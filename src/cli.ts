@@ -25,6 +25,16 @@ import {
   formatContractDetails,
   formatTaskNext,
 } from "./cli_workflow.ts";
+import { exportTaskBundle, importTaskBundle } from "./bundle.ts";
+import {
+  attachMessageFiles,
+  buildBrief,
+  collectFindings,
+  exportObjectToFile,
+  formatBriefText,
+  resolveRoleRecipient,
+} from "./handoff.ts";
+import type { EventRow } from "./model.ts";
 import { Store, homePath } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { BitDeskError, classify } from "./errors.ts";
@@ -55,6 +65,9 @@ function appendNoticeIfRole(
   envHome?: string,
 ): string {
   if (!isRoleCategory(category)) return output;
+  const dashIdx = args.indexOf("--");
+  const headArgs = dashIdx === -1 ? args : args.slice(0, dashIdx);
+  if (headArgs.includes("--json")) return output;
   const flags = extractRoleFlags(args);
   const home = envHome ?? flags.get("home");
   try {
@@ -415,13 +428,26 @@ function dispatchCore(
     }
 
     if (group === "next") {
-      verifyFlags(p, ["task", "session", "role"], [1, 2]);
+      verifyFlags(p, ["task", "session", "role", "json"], [1, 2]);
       const caller = callerSession(p.flags);
       let targetTask = p.words[1] ?? p.flags.get("task");
       if (targetTask === undefined) {
         const active = engine.activeAssignmentsForSession(caller);
-        if (active.length === 0) return "EMPTY assignments";
+        if (active.length === 0) {
+          return p.bools.has("json")
+            ? JSON.stringify({
+                status: "idle",
+                unread: engine.inboxPage(caller, 1).items.length,
+              })
+            : "EMPTY assignments";
+        }
         if (active.length > 1) {
+          if (p.bools.has("json")) {
+            return JSON.stringify({
+              status: "multiple",
+              active: active.map((a) => ({ taskId: a.task_id, role: a.role })),
+            });
+          }
           const list = active
             .slice(0, 3)
             .map((a) => `${a.task_id}:${a.role}`)
@@ -431,15 +457,57 @@ function dispatchCore(
         targetTask = active[0]!.task_id;
       }
       const r = engine.nextForCaller(targetTask, caller, p.flags.get("role"));
+      if (p.bools.has("json")) {
+        const ctx = engine.taskNextContext(r.task);
+        return JSON.stringify({
+          task: r.task,
+          role: r.role,
+          sessionId: r.sessionId,
+          context: ctx,
+          next: formatTaskNext(engine, r),
+        });
+      }
       return formatTaskNext(engine, r);
     }
 
+    if (group === "brief") {
+      verifyFlags(p, ["task", "session", "since"], [1, 2]);
+      const sessionId = p.flags.get("session") ?? process.env.BITDESK_SESSION;
+      const taskId = p.words[1] ?? resolveTask(engine, p.words, p.flags, 1);
+      const brief = buildBrief(engine, {
+        taskId,
+        ...(sessionId === undefined ? {} : { sessionId }),
+        ...(p.flags.has("since") ? { since: getFlag(p.flags, "since") } : {}),
+      });
+      return formatBriefText(brief);
+    }
+
+    if (group === "export") {
+      verifyFlags(p, ["out"], 2);
+      const res = exportTaskBundle(
+        engine.store,
+        p.words[1]!,
+        getFlag(p.flags, "out"),
+      );
+      return `OK exported=${res.taskId} blobs=${res.blobs} bytes=${res.bytes} out=${res.outPath}`;
+    }
+
+    if (group === "import") {
+      verifyFlags(p, [], 2);
+      const res = importTaskBundle(engine.store, p.words[1]!);
+      return `OK imported=${res.taskId} blobs=${res.blobs} events=${res.events}`;
+    }
+
     if (group === "status" && !action) {
-      verifyFlags(p, ["session"], 1);
+      verifyFlags(p, ["session", "json"], 1);
+      const asJson = p.bools.has("json");
       const explicitSession =
         p.flags.get("session") ?? process.env.BITDESK_SESSION;
       if (!explicitSession) {
         const ov = engine.statusOverview();
+        if (asJson) {
+          return JSON.stringify({ mode: "operator", ...ov });
+        }
         const stages = Object.entries(ov.stageCounts)
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([s, n]) => `${s}=${n}`)
@@ -469,6 +537,17 @@ function dispatchCore(
       const session = engine.session(explicitSession);
       const active = engine.activeAssignmentsForSession(explicitSession);
       const unread = engine.inboxPage(explicitSession, 20).items;
+      if (asJson) {
+        return JSON.stringify({
+          mode: "session",
+          session,
+          active: active.map((a) => ({
+            ...a,
+            task: engine.task(a.task_id),
+          })),
+          unreadCount: unread.length,
+        });
+      }
       const refPart = session.external_ref
         ? ` ref=${session.external_ref}`
         : "";
@@ -499,7 +578,7 @@ function dispatchCore(
     if (group === "show") {
       verifyFlags(
         p,
-        ["session", "step", "lines", "offset", "stdout", "stderr"],
+        ["session", "step", "lines", "offset", "stdout", "stderr", "out"],
         2,
       );
       const targetId = p.words[1]!;
@@ -528,25 +607,23 @@ function dispatchCore(
       if (targetId.startsWith("T-")) {
         const r = engine.task(targetId);
         const recent = engine.timelinePage(targetId, 5).items;
+        const checks = r.current_contract_id
+          ? engine.checkList({ task: targetId })
+          : [];
         const lines = [
           `TASK ${r.id} stage=${r.stage} lane=${r.lane} paused=${r.paused} version=${r.version} project=${r.project_id}`,
           `LINKS contract=${r.current_contract_id ?? "-"} plan=${r.current_plan_id ?? "-"} work=${r.current_work_id ?? "-"}`,
           `TITLE ${sanitizeMultiline(r.title)}`,
           `GOAL ${sanitizeMultiline(r.goal)}`,
         ];
-        if (r.current_contract_id) {
-          const checks = engine.checkList({ task: targetId });
-          if (checks.length > 0) {
-            const passed = checks.filter(
-              (c) => c.latestRun?.status === "passed",
-            ).length;
-            const detail = checks
-              .map(
-                (c) => `${c.check.check_key}:${c.latestRun?.status ?? "none"}`,
-              )
-              .join(",");
-            lines.push(`CHECKS ${passed}/${checks.length} (${detail})`);
-          }
+        if (checks.length > 0) {
+          const passed = checks.filter(
+            (c) => c.latestRun?.status === "passed",
+          ).length;
+          const detail = checks
+            .map((c) => `${c.check.check_key}:${c.latestRun?.status ?? "none"}`)
+            .join(",");
+          lines.push(`CHECKS ${passed}/${checks.length} (${detail})`);
         }
         if (recent.length > 0) {
           lines.push("EVENTS");
@@ -612,9 +689,20 @@ function dispatchCore(
             `PLAN ${plan.plan.id} rev=${plan.plan.revision} task=${plan.plan.task_id} contract=${plan.plan.contract_id}`,
           );
         }
+        let planSummary = plan.plan.summary;
+        try {
+          const parsedBody = JSON.parse(plan.plan.body_json) as {
+            summary?: unknown;
+          };
+          if (typeof parsedBody.summary === "string") {
+            planSummary = parsedBody.summary;
+          }
+        } catch {
+          // Fallback to column summary.
+        }
         lines.push(
           `STEPS ${plan.steps.length} REQS ${plan.coveredReqs.join(",") || "-"}`,
-          `SUMMARY ${sanitizeMultiline(plan.plan.summary)}`,
+          `SUMMARY ${sanitizeMultiline(planSummary)}`,
         );
         for (const s of plan.steps) {
           lines.push(
@@ -629,41 +717,66 @@ function dispatchCore(
           artifactId: targetId,
           ...(sessionId === undefined ? {} : { sessionId }),
         });
-        const lines = [
-          `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
-          `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
-          `OPEN_FINDINGS ${r.openFindings}`,
-          `SUMMARY ${sanitizeMultiline(r.artifact.summary)}`,
-        ];
+        const workFindings = collectFindings(engine.store, targetId).items;
+        let workSummary = r.artifact.summary;
+        let bodyCommit: string | null = null;
+        let bodyFiles: string[] = [];
+        const bodyEvidence: Array<{
+          path: string;
+          sha256: string;
+          byteSize: number;
+        }> = [];
         try {
           const body = JSON.parse(r.artifact.body_json) as {
+            summary?: unknown;
             commitOid?: unknown;
             changedFiles?: unknown;
             evidence?: unknown;
           };
-          if (typeof body.commitOid === "string") {
-            lines.push(`COMMIT ${body.commitOid}`);
-          }
+          if (typeof body.summary === "string") workSummary = body.summary;
+          if (typeof body.commitOid === "string") bodyCommit = body.commitOid;
           if (Array.isArray(body.changedFiles)) {
-            const files = body.changedFiles.filter(
+            bodyFiles = body.changedFiles.filter(
               (f): f is string => typeof f === "string",
             );
-            lines.push(`FILES ${files.length > 0 ? files.join(", ") : "-"}`);
           }
           if (Array.isArray(body.evidence)) {
             for (const item of body.evidence) {
               if (!item || typeof item !== "object") continue;
               const rec = item as Record<string, unknown>;
-              const p = typeof rec.path === "string" ? rec.path : "";
-              const s = typeof rec.sha256 === "string" ? rec.sha256 : "";
-              const b = typeof rec.byteSize === "number" ? rec.byteSize : 0;
-              if (p && s) {
-                lines.push(`EVIDENCE ${p} sha=${s} bytes=${b}`);
+              const ep = typeof rec.path === "string" ? rec.path : "";
+              const es = typeof rec.sha256 === "string" ? rec.sha256 : "";
+              const eb = typeof rec.byteSize === "number" ? rec.byteSize : 0;
+              if (ep && es) {
+                bodyEvidence.push({ path: ep, sha256: es, byteSize: eb });
               }
             }
           }
         } catch {
           // Ignore malformed legacy body_json.
+        }
+        const lines = [
+          `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
+          `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
+          `OPEN_FINDINGS ${r.openFindings}`,
+          `SUMMARY ${sanitizeMultiline(workSummary)}`,
+        ];
+        if (bodyCommit) lines.push(`COMMIT ${bodyCommit}`);
+        lines.push(
+          `FILES ${bodyFiles.length > 0 ? bodyFiles.join(", ") : "-"}`,
+        );
+        for (const ev of bodyEvidence) {
+          lines.push(
+            `EVIDENCE ${ev.path} sha=${ev.sha256} bytes=${ev.byteSize}`,
+          );
+        }
+        const openWorkFindings = workFindings.filter(
+          (f) => f.status === "open",
+        );
+        for (const f of openWorkFindings) {
+          lines.push(
+            `FINDING ${f.id} [${f.severity}] status=${f.status}: ${sanitizeMultiline(f.text)}`,
+          );
         }
         return lines.join("\n");
       }
@@ -703,6 +816,14 @@ function dispatchCore(
       }
       if (/^[0-9a-f]{7,64}$/.test(targetId)) {
         const sha = engine.resolveObjectSha(targetId);
+        if (p.flags.has("out")) {
+          const exported = exportObjectToFile(
+            engine.store,
+            sha,
+            getFlag(p.flags, "out"),
+          );
+          return `OK object=${exported.sha256.slice(0, 12)} bytes=${exported.byteSize} out=${exported.outPath}`;
+        }
         return formatObjectExcerpt(sha);
       }
       throw new BitDeskError(
@@ -713,12 +834,16 @@ function dispatchCore(
     }
 
     if (group === "log") {
-      verifyFlags(p, ["task", "session", "limit", "cursor"], [1, 2]);
+      verifyFlags(p, ["task", "session", "limit", "cursor", "json"], [1, 2]);
       let targetTask = p.words[1] ?? p.flags.get("task");
       if (targetTask === undefined) {
         const caller = callerSession(p.flags);
         const active = engine.activeAssignmentsForSession(caller);
-        if (active.length === 0) return "EMPTY events";
+        if (active.length === 0) {
+          return p.bools.has("json")
+            ? JSON.stringify({ items: [], nextCursor: null })
+            : "EMPTY events";
+        }
         if (active.length > 1) {
           throw new BitDeskError(
             "USAGE",
@@ -735,6 +860,7 @@ function dispatchCore(
           : 5,
         p.flags.get("cursor"),
       );
+      if (p.bools.has("json")) return JSON.stringify(page);
       if (page.items.length === 0) return "EMPTY events";
       const lines = page.items.map(
         (r) =>
@@ -941,11 +1067,28 @@ function dispatchCore(
     if (wfOut !== null) return wfOut;
 
     if (group === "message" && action === "send") {
-      verifyFlags(p, ["to", "text", "text-file", "task", "key", "session"], 2);
+      verifyFlags(
+        p,
+        ["to", "text", "text-file", "file", "task", "key", "session"],
+        2,
+      );
       const from = callerSession(p.flags);
       let task = p.flags.get("task");
       let to = p.flags.get("to");
-      if (to === undefined) {
+      if (to !== undefined && to.startsWith("role:")) {
+        if (task === undefined) {
+          const active = engine.activeAssignmentsForSession(from);
+          if (active.length === 1) task = active[0]!.task_id;
+          else {
+            throw new BitDeskError(
+              "USAGE",
+              "Pass --task ID when using --to role:<ROLE>",
+              2,
+            );
+          }
+        }
+        to = resolveRoleRecipient(engine.store, task, to);
+      } else if (to === undefined) {
         if (task === undefined) {
           const active = engine.activeAssignmentsForSession(from);
           if (active.length === 1) {
@@ -972,12 +1115,26 @@ function dispatchCore(
         to = resolved;
       }
       const key = p.flags.get("key");
-      const body = resolveTextInput(
+      let body = resolveTextInput(
         p.flags.get("text"),
         p.flags.get("text-file"),
         "message text",
         16000,
       );
+      if (p.flags.has("file")) {
+        const filePaths = getFlag(p.flags, "file")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const attached = attachMessageFiles(engine.store, filePaths);
+        const suffix = attached
+          .map(
+            (a) =>
+              `\n[attachment:${a.name} sha=${a.sha256} bytes=${a.byteSize}]`,
+          )
+          .join("");
+        body = `${body}${suffix}`;
+      }
       const r = engine.send({
         from,
         to,
@@ -995,7 +1152,7 @@ function dispatchCore(
         return `OK message=M-${r.id} status=acked`;
       }
       if (!action) {
-        verifyFlags(p, ["limit", "cursor", "session"], 1);
+        verifyFlags(p, ["limit", "cursor", "session", "json"], 1);
         const max = p.flags.has("limit")
           ? nonnegativeInteger(getFlag(p.flags, "limit"), "limit", 20)
           : 5;
@@ -1004,6 +1161,7 @@ function dispatchCore(
           max,
           p.flags.get("cursor"),
         );
+        if (p.bools.has("json")) return JSON.stringify(page);
         if (page.items.length === 0) return "EMPTY inbox";
         const lines = page.items.map(
           (r) =>
@@ -1113,6 +1271,99 @@ async function dispatchAsyncCore(
         throw new BitDeskError("INTERNAL", "Unexpected check result", 9);
       }
       return `OK check=${res.run.id} key=${res.check.check_key} status=${res.run.status} exit=${res.run.exit_code ?? "-"} stage=${res.task.stage}`;
+    } finally {
+      store.close();
+    }
+  }
+  if (group === "watch" && !p.bools.has("help")) {
+    verifyFlags(p, ["task", "since", "timeout", "json"], [1, 2]);
+    const home = envHome ?? p.flags.get("home");
+    const taskFilter = p.words[1] ?? p.flags.get("task");
+    const timeoutSec = p.flags.has("timeout")
+      ? nonnegativeInteger(getFlag(p.flags, "timeout"), "timeout")
+      : 30;
+    const asJson = p.bools.has("json");
+    const deadline =
+      timeoutSec === 0 ? Infinity : Date.now() + timeoutSec * 1000;
+    const store = new Store(home === undefined ? {} : { home });
+    try {
+      let lastSeq = p.flags.has("since")
+        ? nonnegativeInteger(getFlag(p.flags, "since"), "since")
+        : (store.db
+            .query<{ max_seq: number | null }, []>(
+              "SELECT MAX(seq) AS max_seq FROM events",
+            )
+            .get()?.max_seq ?? 0);
+      const emitted: string[] = [];
+      while (Date.now() <= deadline) {
+        const rows = taskFilter
+          ? store.db
+              .query<EventRow, [string, number]>(
+                "SELECT * FROM events WHERE task_id=? AND seq > ? ORDER BY seq ASC LIMIT 50",
+              )
+              .all(taskFilter, lastSeq)
+          : store.db
+              .query<EventRow, [number]>(
+                "SELECT * FROM events WHERE seq > ? ORDER BY seq ASC LIMIT 50",
+              )
+              .all(lastSeq);
+        if (rows.length > 0) {
+          for (const ev of rows) {
+            lastSeq = ev.seq;
+            emitted.push(
+              asJson
+                ? JSON.stringify(ev)
+                : `EVENT E-${ev.seq} task=${ev.task_id ?? "-"} ${ev.type} by=${ev.actor_session_id ?? "system"}`,
+            );
+          }
+          return emitted.join("\n");
+        }
+        if (Date.now() >= deadline) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      return asJson ? JSON.stringify({ events: [], lastSeq }) : "EMPTY watch";
+    } finally {
+      store.close();
+    }
+  }
+  if (
+    group === "inbox" &&
+    !action &&
+    p.bools.has("wait") &&
+    !p.bools.has("help")
+  ) {
+    verifyFlags(
+      p,
+      ["limit", "cursor", "session", "json", "wait", "timeout"],
+      1,
+    );
+    const home = envHome ?? p.flags.get("home");
+    const sessionId = callerSession(p.flags);
+    const max = p.flags.has("limit")
+      ? nonnegativeInteger(getFlag(p.flags, "limit"), "limit", 20)
+      : 5;
+    const timeoutSec = p.flags.has("timeout")
+      ? nonnegativeInteger(getFlag(p.flags, "timeout"), "timeout")
+      : 30;
+    const deadline =
+      timeoutSec === 0 ? Infinity : Date.now() + timeoutSec * 1000;
+    const store = new Store(home === undefined ? {} : { home });
+    const engine = new Engine(store);
+    try {
+      while (true) {
+        const page = engine.inboxPage(sessionId, max, p.flags.get("cursor"));
+        if (page.items.length > 0 || Date.now() >= deadline) {
+          if (p.bools.has("json")) return JSON.stringify(page);
+          if (page.items.length === 0) return "EMPTY inbox";
+          const lines = page.items.map(
+            (r) =>
+              `MSG M-${r.id} task=${r.task_id ?? "-"} from=${r.sender_session_id} "${preview(r.body, 90)}"`,
+          );
+          if (page.nextCursor) lines.push(`MORE cursor=${page.nextCursor}`);
+          return lines.join("\n");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
     } finally {
       store.close();
     }

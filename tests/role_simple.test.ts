@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -1934,4 +1935,247 @@ test("B/D/E/F/G: check tail, status operator view, review waive, evidence attach
     if (prevKeep === undefined) delete process.env.BITDESK_AUTO_BACKUP_KEEP;
     else process.env.BITDESK_AUTO_BACKUP_KEEP = prevKeep;
   }
+});
+
+test("H1-H8: brief (<=40 lines plain text), attachments (message/review), findings, summary-file, role recipient, export/import, watch/wait, minified json", async () => {
+  const f = makeFixture();
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const aJudge = f.engine.registerAgent({ name: "j", provider: "external" });
+  const sBuild = f.engine.startSession({
+    agent: aBuild.id,
+    adapter: "cli",
+    externalRef: "builder-ref",
+  }).id;
+  const sJudge = f.engine.startSession({
+    agent: aJudge.id,
+    adapter: "cli",
+    externalRef: "judge-ref",
+  }).id;
+
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Handoff test",
+      "--goal",
+      "Verify agent-to-agent handoff core",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  // H6: --summary-file with > 2000 chars (up to 12000)
+  const summaryPath = join(f.root, "summary.txt");
+  const longSummary = `HANDOFF_LONG ${"detail ".repeat(400)}END_LONG`;
+  expect(longSummary.length).toBeGreaterThan(2000);
+  writeFileSync(summaryPath, longSummary);
+
+  const bFin = await dispatchAsync(
+    [
+      "build",
+      "finish",
+      taskId,
+      "--summary-file",
+      summaryPath,
+      "--session",
+      sBuild,
+    ],
+    f.home,
+  );
+  const workId = /work=(W-[A-Za-z0-9]+)/.exec(bFin)![1]!;
+
+  // H3: review add --file + message send --file + H8: --to role:builder
+  const notePath = join(f.root, "handoff-note.txt");
+  writeFileSync(notePath, "attached-handoff-payload\n");
+  const revFile = join(f.root, "review-trace.txt");
+  writeFileSync(revFile, "trace-line-1\n");
+  await dispatchAsync(
+    [
+      "review",
+      "add",
+      workId,
+      "--severity",
+      "major",
+      "--text",
+      "Add edge-case test for empty input",
+      "--file",
+      revFile,
+      "--session",
+      sJudge,
+    ],
+    f.home,
+  );
+  const msgOut = await dispatchAsync(
+    [
+      "message",
+      "send",
+      "--to",
+      "role:builder",
+      "--task",
+      taskId,
+      "--text",
+      "Please see attached review notes",
+      "--file",
+      notePath,
+      "--session",
+      sJudge,
+    ],
+    f.home,
+  );
+  expect(msgOut).toContain(`to=${sBuild}`);
+  const msgId = /message=(M-[A-Za-z0-9]+)/.exec(msgOut)![1]!;
+  const msgText = await dispatchAsync(
+    ["show", msgId, "--session", sBuild],
+    f.home,
+  );
+  expect(msgText).toContain("ref=judge-ref");
+  const attSha = /sha=([0-9a-f]{64})/.exec(msgText)![1]!;
+
+  // H3: bk show <sha> --out <file>
+  const outPath = join(f.root, "extracted.txt");
+  const exportObjOut = await dispatchAsync(
+    ["show", attSha, "--out", outPath],
+    f.home,
+  );
+  expect(exportObjOut).toContain("OK object=");
+  expect(readFileSync(outPath, "utf8")).toBe("attached-handoff-payload\n");
+
+  // H5: bk review findings + open findings in bk show W-*
+  const findingsText = await dispatchAsync(
+    ["review", "findings", workId],
+    f.home,
+  );
+  expect(findingsText).toContain("Add edge-case test for empty input");
+  expect(findingsText).toContain("[attachment:review-trace.txt sha=");
+  const findingsRaw = await dispatchAsync(
+    ["review", "findings", taskId, "--json"],
+    f.home,
+  );
+  expect(findingsRaw).not.toContain("\n"); // minified single-line JSON
+  const findingsJson = JSON.parse(findingsRaw) as {
+    items: Array<{ text: string }>;
+  };
+  expect(findingsJson.items.length).toBeGreaterThanOrEqual(1);
+  const showWork = await dispatchAsync(["show", workId], f.home);
+  expect(showWork).toContain("Add edge-case test for empty input");
+  expect(showWork).toContain("END_LONG");
+
+  // H2: bk brief (plain text, <= 40 lines, no --json) + --since
+  const briefText = await dispatchAsync(
+    ["brief", taskId, "--session", sBuild],
+    f.home,
+  );
+  expect(briefText.split("\n").length).toBeLessThanOrEqual(40);
+  expect(briefText).toContain(`BRIEF ${taskId}`);
+  expect(briefText).toContain("CHECKS 1/1 ACC-1:passed");
+  expect(briefText).toContain("Add edge-case test for empty input");
+  expect(briefText).toContain("Please see attached review notes");
+  expect(briefText).toContain("EVENTS ");
+  const briefSince = await dispatchAsync(
+    ["brief", taskId, "--session", sBuild, "--since", "0"],
+    f.home,
+  );
+  expect(briefSince.split("\n").length).toBeLessThanOrEqual(40);
+  await expect(
+    dispatchAsync(["brief", taskId, "--json"], f.home),
+  ).rejects.toMatchObject({ code: "USAGE" });
+  await expect(
+    dispatchAsync(["show", taskId, "--json"], f.home),
+  ).rejects.toMatchObject({ code: "USAGE" });
+
+  // H1: opt-in minified single-line --json on narrow commands
+  const stOpRaw = await dispatchAsync(["status", "--json"], f.home);
+  expect(stOpRaw).not.toContain("\n");
+  expect((JSON.parse(stOpRaw) as { mode: string }).mode).toBe("operator");
+  expect(
+    (
+      JSON.parse(
+        await dispatchAsync(["status", "--session", sBuild, "--json"], f.home),
+      ) as { mode: string }
+    ).mode,
+  ).toBe("session");
+  expect(
+    (
+      JSON.parse(
+        await dispatchAsync(
+          ["next", taskId, "--session", sBuild, "--json"],
+          f.home,
+        ),
+      ) as { role: string }
+    ).role,
+  ).toBe("builder");
+  expect(
+    Array.isArray(
+      (
+        JSON.parse(await dispatchAsync(["log", taskId, "--json"], f.home)) as {
+          items: unknown[];
+        }
+      ).items,
+    ),
+  ).toBe(true);
+  expect(
+    Array.isArray(
+      JSON.parse(
+        await dispatchAsync(
+          ["build", "check", "list", taskId, "--json"],
+          f.home,
+        ),
+      ) as unknown[],
+    ),
+  ).toBe(true);
+  expect(
+    (
+      JSON.parse(await dispatchAsync(["build", "inbox", "--json"], f.home)) as {
+        role: string;
+      }
+    ).role,
+  ).toBe("build");
+
+  // H4: bk export / bk import cross-DB bundle roundtrip (with blobs)
+  const bundlePath = join(f.root, "task-bundle.json");
+  const expOut = await dispatchAsync(
+    ["export", taskId, "--out", bundlePath],
+    f.home,
+  );
+  expect(expOut).toContain(`OK exported=${taskId}`);
+  const home2 = join(f.root, "home2");
+  await dispatchAsync(["init"], home2);
+  const impOut = await dispatchAsync(["import", bundlePath], home2);
+  expect(impOut).toContain(`OK imported=${taskId}`);
+  expect(await dispatchAsync(["show", taskId], home2)).toContain(
+    "Handoff test",
+  );
+  expect(await dispatchAsync(["show", attSha], home2)).toContain(
+    "attached-handoff-payload",
+  );
+  // Re-importing same task fails cleanly
+  await expect(
+    dispatchAsync(["import", bundlePath], home2),
+  ).rejects.toMatchObject({
+    code: "ALREADY_EXISTS",
+  });
+
+  // H7: bk inbox --wait returns immediately when unread message exists; bk watch --since 0 returns NDJSON
+  const waited = await dispatchAsync(
+    ["inbox", "--wait", "--timeout", "1", "--session", sBuild, "--json"],
+    f.home,
+  );
+  expect(waited).not.toContain("\n");
+  expect(
+    (JSON.parse(waited) as { items: unknown[] }).items.length,
+  ).toBeGreaterThanOrEqual(1);
+  const watched = await dispatchAsync(
+    ["watch", taskId, "--since", "0", "--timeout", "1", "--json"],
+    f.home,
+  );
+  expect(watched.split("\n").length).toBeGreaterThanOrEqual(1);
+  expect(() => {
+    JSON.parse(watched.split("\n")[0]!) as unknown;
+  }).not.toThrow();
 });

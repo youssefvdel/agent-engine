@@ -26,19 +26,31 @@ export function formatRoleInbox(
   engine: Engine,
   category: RoleCategory,
   flags: Map<string, string>,
+  asJson = false,
 ): string {
   const project =
     flags.get("project") ?? projectIdForCwd(engine.store) ?? undefined;
   const items = roleQueue(engine.store, category, project);
-  const lines: string[] = [formatRoleQueue(category, items)];
   const session = flags.get("session") ?? process.env.BITDESK_SESSION;
-  if (session) {
-    const page = engine.inboxPage(session, 10);
-    for (const m of page.items) {
-      lines.push(
-        `MSG M-${m.id} task=${m.task_id ?? "-"} from=${m.sender_session_id} "${preview(m.body, 80)}"`,
-      );
-    }
+  const messages = session ? engine.inboxPage(session, 10).items : [];
+  if (asJson) {
+    return JSON.stringify({
+      role: category,
+      project: project ?? null,
+      queue: items,
+      messages: messages.map((m) => ({
+        id: `M-${m.id}`,
+        taskId: m.task_id,
+        from: m.sender_session_id,
+        body: m.body,
+      })),
+    });
+  }
+  const lines: string[] = [formatRoleQueue(category, items)];
+  for (const m of messages) {
+    lines.push(
+      `MSG M-${m.id} task=${m.task_id ?? "-"} from=${m.sender_session_id} "${preview(m.body, 80)}"`,
+    );
   }
   return lines.join("\n");
 }
@@ -167,6 +179,9 @@ export function rewriteRoleArgs(args: string[]): {
     if (action === "show") {
       return { category: group, targetArgs: ["show", ...rest] };
     }
+    if (action === "findings") {
+      return { category: group, targetArgs: ["review", "findings", ...rest] };
+    }
     if (action === "resolve") {
       return {
         category: group,
@@ -197,8 +212,8 @@ export function handleRoleDirect(
     return roleHelp(category);
   }
   if (action === "inbox") {
-    verifyFlags(p, ["project", "session"], 2);
-    return formatRoleInbox(engine, category, p.flags);
+    verifyFlags(p, ["project", "session", "json"], 2);
+    return formatRoleInbox(engine, category, p.flags, p.bools.has("json"));
   }
   return null;
 }

@@ -14,6 +14,7 @@ import {
 } from "./cli_parser.ts";
 import { readLiveCheckLastLine } from "./checks.ts";
 import type { ContractDetails } from "./contracts.ts";
+import { collectFindings, formatFindingsText } from "./handoff.ts";
 import type { Engine } from "./engine.ts";
 import { BitDeskError } from "./errors.ts";
 import type { TaskRow } from "./model.ts";
@@ -714,12 +715,23 @@ function handleCheck(
   engine: Engine,
 ): string | null {
   if (action === "list") {
-    verifyFlags(p, ["task", "work", "session"], [2, 3]);
+    verifyFlags(p, ["task", "work", "session", "json"], [2, 3]);
     const workId = p.flags.get("work");
     const rows = engine.checkList({
       task: resolveTask(engine, p.words, p.flags),
       ...(workId === undefined ? {} : { workId }),
     });
+    if (p.bools.has("json")) {
+      return JSON.stringify(
+        rows.map(({ check, latestRun }) => ({
+          key: check.check_key,
+          mandatory: check.mandatory === 1,
+          timeoutSec: check.timeout_sec,
+          cwd: check.cwd_rel,
+          latestRun,
+        })),
+      );
+    }
     if (rows.length === 0) return "EMPTY checks";
     return rows
       .map(({ check, latestRun }) => {
@@ -744,7 +756,7 @@ function handleCheck(
       .join("\n");
   }
   if (action === "tail") {
-    verifyFlags(p, ["task", "lines", "stderr", "session"], [2, 3]);
+    verifyFlags(p, ["task", "lines", "stderr", "session", "json"], [2, 3]);
     const target = p.words[2] ?? resolveTask(engine, p.words, p.flags);
     const lines = p.flags.has("lines")
       ? nonnegativeInteger(getFlag(p.flags, "lines"), "lines", 5000)
@@ -753,6 +765,18 @@ function handleCheck(
       lines,
       stderr: p.bools.has("stderr"),
     });
+    if (p.bools.has("json")) {
+      return JSON.stringify({
+        runId: res.run.id,
+        key: res.check.check_key,
+        status: res.run.status,
+        stream: res.stream,
+        live: res.live,
+        elapsedMs: res.elapsedMs,
+        totalLines: res.totalLines,
+        text: res.text,
+      });
+    }
     const header = `CHECK_TAIL ${res.run.id} key=${res.check.check_key} status=${res.run.status} stream=${res.stream} live=${res.live ? 1 : 0} elapsed_ms=${res.elapsedMs} lines=${res.totalLines}`;
     return res.text.length > 0
       ? `${header}\n${sanitizeMultiline(res.text)}`
@@ -784,6 +808,15 @@ function handleReview(
   p: Parsed,
   engine: Engine,
 ): string | null {
+  if (action === "findings") {
+    verifyFlags(p, ["task", "session", "json"], [2, 3]);
+    const target = p.words[2] ?? resolveTask(engine, p.words, p.flags);
+    const res = collectFindings(engine.store, target);
+    if (p.bools.has("json")) {
+      return JSON.stringify(res);
+    }
+    return formatFindingsText(res.items);
+  }
   if (action === "finding" && p.words[2] === "add") {
     verifyFlags(p, ["severity", "text", "text-file", "req", "session"], 4);
     const text = resolveTextInput(

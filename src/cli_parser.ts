@@ -58,6 +58,8 @@ const ALLOWED = new Set([
   "new",
   "checks",
   "evidence",
+  "summary-file",
+  "since",
 ]);
 
 const BOOLEAN_FLAGS = new Set([
@@ -73,6 +75,8 @@ const BOOLEAN_FLAGS = new Set([
   "full",
   "stdout",
   "stderr",
+  "json",
+  "wait",
   "help",
 ]);
 

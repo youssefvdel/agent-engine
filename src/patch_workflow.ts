@@ -218,7 +218,7 @@ export function workSubmit(
 ): WorkSubmitResult {
   const taskId = identifier(input.task, "task");
   const sessionId = identifier(input.session, "session");
-  const summary = nonempty(input.summary, "work summary", 2000);
+  const summary = nonempty(input.summary, "work summary", 12_000);
   const expectedVer = nonnegativeInteger(input.expectedVersion, "if-version");
   const worktreeNorm =
     input.worktree === undefined
@@ -459,7 +459,7 @@ export function workSubmit(
         planArtifactId,
         snapshotId,
         session.id,
-        summary,
+        summary.length > 2000 ? summary.slice(0, 2000) : summary,
         bodyJson,
         bodySha256,
         stamp,
