@@ -11,7 +11,7 @@ Roles (every role uses: inbox · add · edit · finish):
 Core:
   next [TASK]    Show your single next action
   status         Show session, active task & unread count
-  show <ID>      Inspect any ID (T-*, P-*, PL-*, W-*, CR-*, M-*, sha256)
+  show <ID>      Inspect any ID (T-*, P-*, RS-*, RD-*, PL-*, W-*, CR-*, M-*, sha256)
   log [TASK]     Show task event history
   inbox [ack]    Read or acknowledge messages
   message send   Message next role (--to optional)
@@ -32,8 +32,8 @@ const TOPICS: Record<string, string> = {
   next: `bk next [TASK] --session ID [--role ROLE]
   Show the exact next command for your role.`,
 
-  show: `bk show <ID> [--session ID] [--step KEY] [--lines N]
-  Inspect T-* (task), P-* (project), PL-* (plan), W-* (work), CR-* (check), M-* (msg), or sha256.`,
+  show: `bk show <ID> [--session ID] [--step KEY] [--lines N] [--offset N]
+  Inspect T-* (task), P-* (project), RS-*/RD-* (research), PL-* (plan), W-* (work), CR-* (check), M-* (msg), or sha256 (--lines up to 5000, --offset skips N lines).`,
 
   log: `bk log [TASK] [--session ID] [--limit N] [--cursor C]
   Show recent events for a task.`,

@@ -1512,3 +1512,82 @@ export function planStepEdit(
     return findActivePlanDraft(store, task.id)!;
   });
 }
+
+export type ResearchShowItem = {
+  key: string;
+  source: string;
+  summary: string;
+  reqKey: string | null;
+};
+
+export type ResearchShowResult =
+  | {
+      kind: "artifact";
+      artifact: ArtifactRow;
+      summary: string;
+      items: ResearchShowItem[];
+    }
+  | {
+      kind: "draft";
+      draft: ResearchDraftRow;
+      items: ResearchShowItem[];
+    };
+
+export function researchShow(store: Store, id: string): ResearchShowResult {
+  const cleanId = identifier(id, "research id");
+  if (cleanId.startsWith("RD-")) {
+    const draft = store.db
+      .query<ResearchDraftRow, [string]>(
+        "SELECT * FROM research_drafts WHERE id=?",
+      )
+      .get(cleanId);
+    ensure(draft, "NOT_FOUND", `Research draft ${cleanId} not found`, 3);
+    const rows = store.db
+      .query<ResearchDraftItemRow, [string]>(
+        "SELECT * FROM research_draft_items WHERE draft_id=? ORDER BY item_key",
+      )
+      .all(draft.id);
+    return {
+      kind: "draft",
+      draft,
+      items: rows.map((row) => ({
+        key: row.item_key,
+        source: row.source,
+        summary: row.summary,
+        reqKey: row.req_key,
+      })),
+    };
+  }
+  const artifact = store.db
+    .query<ArtifactRow, [string]>("SELECT * FROM artifacts WHERE id=?")
+    .get(cleanId);
+  ensure(artifact, "NOT_FOUND", `Research artifact ${cleanId} not found`, 3);
+  ensure(
+    artifact.kind === "research",
+    "INVALID_INPUT",
+    `Artifact ${cleanId} is kind=${artifact.kind}, expected research`,
+    2,
+  );
+  const parsed = JSON.parse(artifact.body_json) as {
+    summary?: unknown;
+    items?: unknown;
+  };
+  const items: ResearchShowItem[] = Array.isArray(parsed.items)
+    ? parsed.items.map((item) => {
+        const rec = (item ?? {}) as Record<string, unknown>;
+        return {
+          key: typeof rec.key === "string" ? rec.key : "",
+          source: typeof rec.source === "string" ? rec.source : "",
+          summary: typeof rec.summary === "string" ? rec.summary : "",
+          reqKey: typeof rec.reqKey === "string" ? rec.reqKey : null,
+        };
+      })
+    : [];
+  return {
+    kind: "artifact",
+    artifact,
+    summary:
+      typeof parsed.summary === "string" ? parsed.summary : artifact.summary,
+    items,
+  };
+}

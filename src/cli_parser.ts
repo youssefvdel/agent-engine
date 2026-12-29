@@ -37,6 +37,7 @@ const ALLOWED = new Set([
   "work",
   "check",
   "lines",
+  "offset",
   "severity",
   "req",
   "note",

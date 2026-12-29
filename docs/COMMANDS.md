@@ -1,6 +1,6 @@
 # BitDesk (`bk`) — Minimal Self-Describing CLI Reference
 
-> Single source of truth for the implemented CLI in `src/cli.ts`, `src/cli_roles.ts`, `src/role_simple.ts`, and `src/cli_help.ts` (v0.0.1, schema v4).
+> Single source of truth for the implemented CLI in `src/cli.ts`, `src/cli_roles.ts`, `src/role_simple.ts`, and `src/cli_help.ts` (v0.0.1, schema v6).
 > Removed redundant verbs (`seal`, `deliver`, `submit`, `step`, `approve`, `reject`, `finding add`, `<role> next`, `<role> claim`, `task claim|release|heartbeat|graph|depend`) return `ERR USAGE` with a 1-line replacement hint.
 
 ## Roles (every role uses `inbox` · `add` · `edit` · `finish`)
@@ -15,7 +15,7 @@
 
 ## Shared Core
 
-`status` · `next` · `show <ID>` · `log` · `inbox [ack]` · `message send` *(`--to` auto-routes)* · `agent (register\|list)` · `session (start\|status\|close)` · `web` · ops (`init`, `migrate`, `doctor`, `backup`, `restore`, `help`, `version`)
+`status` · `next` · `show <ID>` *(`T-`, `P-`, `RS-`, `RD-`, `PL-`, `W-`, `CR-`, `M-`, `sha256` with `--lines` up to 5000 & `--offset`)* · `log` · `inbox [ack]` · `message send` *(`--to` auto-routes)* · `agent (register\|list)` · `session (start\|status\|close)` · `web` · ops (`init`, `migrate`, `doctor`, `backup`, `restore`, `help`, `version`)
 
 ## Automatic Behavior (zero extra LLM steps)
 

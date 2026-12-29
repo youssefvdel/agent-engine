@@ -154,7 +154,9 @@ export function requireAnyActiveAssignment(
   return row;
 }
 
-/** Update session last_seen_at for non-operator sessions. */
+export const ASSIGNMENT_LEASE_MINUTES = 30;
+
+/** Update session last_seen_at and extend active, non-expired assignment leases. */
 export function touchSession(
   store: Store,
   sessionId: string,
@@ -164,6 +166,14 @@ export function touchSession(
   store.db
     .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
     .run(stamp, sessionId);
+  const extended = new Date(
+    Date.parse(stamp) + ASSIGNMENT_LEASE_MINUTES * 60_000,
+  ).toISOString();
+  store.db
+    .query(
+      "UPDATE assignments SET lease_expires_at=?,updated_at=? WHERE session_id=? AND status='active' AND lease_expires_at > ?",
+    )
+    .run(extended, stamp, sessionId, stamp);
 }
 
 /** Append an immutable audit event inside the current write transaction. */

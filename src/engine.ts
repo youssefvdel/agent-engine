@@ -35,12 +35,15 @@ import {
   planSubmit,
   researchAdd,
   researchEdit,
+  researchShow,
   researchSubmit,
   reviewFindingResolve,
   type PlanSubmitResult,
+  type ResearchShowResult,
   type ResearchSubmitResult,
   type TaskNextContext,
 } from "./feature_workflow.ts";
+import { touchSession as touchSessionAndLease } from "./workflow_common.ts";
 import { checkedRepository, git, writeProjectMarker } from "./git.ts";
 import { autoRebindProjectFromMarker } from "./role_queues.ts";
 import type {
@@ -216,9 +219,7 @@ export class Engine {
   }
 
   private touchSession(sessionId: string): void {
-    this.store.db
-      .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
-      .run(utc(), sessionId);
+    touchSessionAndLease(this.store, sessionId, utc());
   }
 
   private discardJudgeDraftFindings(
@@ -1492,8 +1493,12 @@ export class Engine {
     return recoverStaleCheckRuns(this.store, taskId);
   }
 
-  evidenceShow(sha256: string, maxLines = 40) {
-    return evidenceShow(this.store, sha256, maxLines);
+  evidenceShow(sha256: string, maxLines = 40, offset = 0, maxBytes?: number) {
+    return evidenceShow(this.store, sha256, maxLines, offset, maxBytes);
+  }
+
+  researchShow(id: string): ResearchShowResult {
+    return researchShow(this.store, id);
   }
 
   reviewShow(input: { artifactId: string; sessionId?: string }) {

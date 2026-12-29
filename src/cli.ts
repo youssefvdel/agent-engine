@@ -38,6 +38,7 @@ import {
   handleSimpleRoleCommand,
   handleSimpleRoleEdit,
 } from "./role_simple.ts";
+import { MAX_EXCERPT_LINES } from "./objects.ts";
 import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
 import { startWebServer } from "./web_server.ts";
 
@@ -431,7 +432,7 @@ function dispatchCore(
         const t = engine.task(first.task_id);
         const extra = active.length > 1 ? ` (+${active.length - 1} more)` : "";
         lines.push(
-          `ACTIVE ${t.id} stage=${t.stage} role=${first.role} version=${t.version}${extra}`,
+          `ACTIVE ${t.id} "${preview(t.title, 60)}" stage=${t.stage} role=${first.role} version=${t.version}${extra}`,
         );
       }
       lines.push(`INBOX ${unread.length} unread`);
@@ -444,45 +445,91 @@ function dispatchCore(
     }
 
     if (group === "show") {
-      verifyFlags(p, ["session", "step", "lines"], 2);
+      verifyFlags(p, ["session", "step", "lines", "offset"], 2);
       const targetId = p.words[1]!;
       if (targetId.startsWith("T-")) {
         const r = engine.task(targetId);
-        return `TASK ${r.id} stage=${r.stage} lane=${r.lane} paused=${r.paused} version=${r.version} project=${r.project_id}\nGOAL ${preview(r.goal, 110)}`;
+        const recent = engine.timelinePage(targetId, 5).items;
+        const lines = [
+          `TASK ${r.id} stage=${r.stage} lane=${r.lane} paused=${r.paused} version=${r.version} project=${r.project_id}`,
+          `LINKS contract=${r.current_contract_id ?? "-"} plan=${r.current_plan_id ?? "-"} work=${r.current_work_id ?? "-"}`,
+          `TITLE ${sanitizeMultiline(r.title)}`,
+          `GOAL ${sanitizeMultiline(r.goal)}`,
+        ];
+        if (recent.length > 0) {
+          lines.push("EVENTS");
+          for (const ev of recent) {
+            lines.push(
+              `  E-${ev.seq} ${ev.type} by=${ev.actor_session_id ?? "system"}`,
+            );
+          }
+        }
+        return lines.join("\n");
       }
       if (targetId.startsWith("P-")) {
         const r = engine.project(targetId);
         return `PROJECT ${r.id} state=${r.status} version=${r.version}\nNAME ${preview(r.name, 120)}`;
       }
+      if (targetId.startsWith("RS-") || targetId.startsWith("RD-")) {
+        const r = engine.researchShow(targetId);
+        const lines: string[] = [];
+        if (r.kind === "draft") {
+          lines.push(
+            `RESEARCH_DRAFT ${r.draft.id} status=${r.draft.status} version=${r.draft.version} task=${r.draft.task_id} contract=${r.draft.contract_id}`,
+          );
+        } else {
+          lines.push(
+            `RESEARCH ${r.artifact.id} rev=${r.artifact.revision} task=${r.artifact.task_id} contract=${r.artifact.contract_id}`,
+          );
+          lines.push(`SUMMARY ${sanitizeMultiline(r.summary)}`);
+        }
+        lines.push(`ITEMS ${r.items.length}`);
+        for (const item of r.items) {
+          lines.push(
+            `ITEM ${item.key} source=${sanitizeMultiline(item.source)} req=${item.reqKey ?? "-"}`,
+          );
+          lines.push(`  ${sanitizeMultiline(item.summary)}`);
+        }
+        return lines.join("\n");
+      }
       if (targetId.startsWith("PL-")) {
         const stepKey = p.flags.get("step");
         const sessionId = p.flags.get("session");
-        if (sessionId !== undefined && stepKey === undefined) {
-          const r = engine.reviewShow({ artifactId: targetId, sessionId });
-          return [
-            `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
-            `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
-            `OPEN_FINDINGS ${r.openFindings}`,
-            `SUMMARY ${preview(r.artifact.summary, 140)}`,
-          ].join("\n");
-        }
-        const r = engine.planShow({
+        const plan = engine.planShow({
           id: targetId,
           ...(stepKey === undefined ? {} : { stepKey }),
         });
-        if (r.selectedStep) {
+        if (plan.selectedStep) {
           return [
-            `PLAN ${r.plan.id} rev=${r.plan.revision} task=${r.plan.task_id} step=${r.selectedStep.key} order=${r.selectedStep.order}`,
-            `TITLE ${preview(r.selectedStep.title, 120)}`,
-            `REQS ${r.selectedStep.reqKeys.join(",") || "-"}`,
-            `DETAIL ${preview(r.selectedStep.detail, 240)}`,
+            `PLAN ${plan.plan.id} rev=${plan.plan.revision} task=${plan.plan.task_id} step=${plan.selectedStep.key} order=${plan.selectedStep.order}`,
+            `TITLE ${sanitizeMultiline(plan.selectedStep.title)}`,
+            `REQS ${plan.selectedStep.reqKeys.join(",") || "-"}`,
+            `DETAIL ${sanitizeMultiline(plan.selectedStep.detail)}`,
           ].join("\n");
         }
-        return [
-          `PLAN ${r.plan.id} rev=${r.plan.revision} task=${r.plan.task_id} contract=${r.plan.contract_id}`,
-          `STEPS ${r.steps.length} REQS ${r.coveredReqs.join(",") || "-"}`,
-          `SUMMARY ${preview(r.plan.summary, 140)}`,
-        ].join("\n");
+        const lines: string[] = [];
+        if (sessionId !== undefined) {
+          const r = engine.reviewShow({ artifactId: targetId, sessionId });
+          lines.push(
+            `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
+            `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
+            `OPEN_FINDINGS ${r.openFindings}`,
+          );
+        } else {
+          lines.push(
+            `PLAN ${plan.plan.id} rev=${plan.plan.revision} task=${plan.plan.task_id} contract=${plan.plan.contract_id}`,
+          );
+        }
+        lines.push(
+          `STEPS ${plan.steps.length} REQS ${plan.coveredReqs.join(",") || "-"}`,
+          `SUMMARY ${sanitizeMultiline(plan.plan.summary)}`,
+        );
+        for (const s of plan.steps) {
+          lines.push(
+            `STEP ${s.key} order=${s.order} reqs=${s.reqKeys.join(",") || "-"} title=${sanitizeMultiline(s.title)}`,
+          );
+        }
+        return lines.join("\n");
       }
       if (targetId.startsWith("W-")) {
         const sessionId = p.flags.get("session") ?? process.env.BITDESK_SESSION;
@@ -490,12 +537,30 @@ function dispatchCore(
           artifactId: targetId,
           ...(sessionId === undefined ? {} : { sessionId }),
         });
-        return [
+        const lines = [
           `ARTIFACT ${r.artifact.id} kind=${r.artifact.kind} rev=${r.artifact.revision} task=${r.artifact.task_id} author=${r.authorAgentId}`,
           `CONTRACT ${r.artifact.contract_id} snapshot=${r.artifact.snapshot_id ?? "-"} checks=${r.passedMandatory}/${r.totalMandatory}`,
           `OPEN_FINDINGS ${r.openFindings}`,
-          `SUMMARY ${preview(r.artifact.summary, 140)}`,
-        ].join("\n");
+          `SUMMARY ${sanitizeMultiline(r.artifact.summary)}`,
+        ];
+        try {
+          const body = JSON.parse(r.artifact.body_json) as {
+            commitOid?: unknown;
+            changedFiles?: unknown;
+          };
+          if (typeof body.commitOid === "string") {
+            lines.push(`COMMIT ${body.commitOid}`);
+          }
+          if (Array.isArray(body.changedFiles)) {
+            const files = body.changedFiles.filter(
+              (f): f is string => typeof f === "string",
+            );
+            lines.push(`FILES ${files.length > 0 ? files.join(", ") : "-"}`);
+          }
+        } catch {
+          // Ignore malformed legacy body_json.
+        }
+        return lines.join("\n");
       }
       if (targetId.startsWith("CR-")) {
         const { run, check } = engine.checkShow(targetId);
@@ -512,10 +577,22 @@ function dispatchCore(
       }
       if (/^[0-9a-f]{64}$/.test(targetId)) {
         const maxLines = p.flags.has("lines")
-          ? nonnegativeInteger(getFlag(p.flags, "lines"), "lines", 200)
+          ? nonnegativeInteger(
+              getFlag(p.flags, "lines"),
+              "lines",
+              MAX_EXCERPT_LINES,
+            )
           : 40;
-        const res = engine.evidenceShow(targetId, maxLines);
-        const header = `OBJECT ${res.row.sha256.slice(0, 12)} bytes=${res.row.byte_size} truncated=${res.truncated ? 1 : 0}`;
+        const offset = p.flags.has("offset")
+          ? nonnegativeInteger(
+              getFlag(p.flags, "offset"),
+              "offset",
+              Number.MAX_SAFE_INTEGER,
+            )
+          : 0;
+        const res = engine.evidenceShow(targetId, maxLines, offset);
+        const offsetPart = offset > 0 ? ` offset=${offset}` : "";
+        const header = `OBJECT ${res.row.sha256.slice(0, 12)} bytes=${res.row.byte_size}${offsetPart} truncated=${res.truncated ? 1 : 0}`;
         return res.excerpt.length > 0
           ? `${header}\n${sanitizeMultiline(res.excerpt)}`
           : header;

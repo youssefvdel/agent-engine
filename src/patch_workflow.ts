@@ -519,8 +519,20 @@ export function checkShow(
   return { run, check };
 }
 
-export function evidenceShow(store: Store, sha256: string, maxLines = 40) {
-  return readObjectExcerpt(store, sha256, maxLines, 4096);
+export function evidenceShow(
+  store: Store,
+  sha256: string,
+  maxLines = 40,
+  offset = 0,
+  maxBytes?: number,
+) {
+  const effectiveMaxBytes =
+    maxBytes ??
+    Math.min(
+      1024 * 1024,
+      maxLines <= 40 ? 4096 : Math.max(4096, maxLines * 256),
+    );
+  return readObjectExcerpt(store, sha256, maxLines, effectiveMaxBytes, offset);
 }
 
 export function reviewShow(

@@ -1466,7 +1466,8 @@ test("git/gh-style status, universal show, log, and per-command help work cleanl
   // bk status (<=4 lines)
   const st = dispatch(["status", "--session", team.builderSession.id], f.home);
   expect(st.split("\n").length).toBeLessThanOrEqual(4);
-  expect(st).toContain(`ACTIVE ${team.task.id} stage=draft role=builder`);
+  expect(st).toContain(`ACTIVE ${team.task.id} "`);
+  expect(st).toContain("stage=draft role=builder");
   expect(st).toContain("INBOX 0 unread");
 
   // bk show auto-routes T-* and P-*

@@ -187,15 +187,28 @@ export function verifyObjectFile(homeDir: string, row: ObjectRow): Buffer {
   return buf;
 }
 
+export const MAX_EXCERPT_LINES = 5000;
+
 export function readObjectExcerpt(
   store: Store,
   sha256: string,
   maxLines = 40,
   maxBytes = 4096,
+  offset = 0,
 ): { row: ObjectRow; excerpt: string; truncated: boolean } {
   const cleanSha = sha256Hex(sha256, "object sha256");
-  const lineCap = nonnegativeInteger(maxLines, "lines", 200);
-  ensure(lineCap >= 1, "INVALID_INPUT", "lines must be between 1 and 200", 2);
+  const lineCap = nonnegativeInteger(maxLines, "lines", MAX_EXCERPT_LINES);
+  ensure(
+    lineCap >= 1,
+    "INVALID_INPUT",
+    `lines must be between 1 and ${MAX_EXCERPT_LINES}`,
+    2,
+  );
+  const startOffset = nonnegativeInteger(
+    offset,
+    "offset",
+    Number.MAX_SAFE_INTEGER,
+  );
   const row = store.db
     .query<ObjectRow, [string]>("SELECT * FROM objects WHERE sha256=?")
     .get(cleanSha);
@@ -203,8 +216,14 @@ export function readObjectExcerpt(
   const buf = verifyObjectFile(store.directory, row);
   const fullText = buf.toString("utf8");
   const allLines = fullText.split("\n");
+  if (allLines.length > 1 && allLines[allLines.length - 1] === "") {
+    allLines.pop();
+  }
   let truncated = false;
   let selected = allLines;
+  if (startOffset > 0) {
+    selected = selected.slice(startOffset);
+  }
   if (selected.length > lineCap) {
     selected = selected.slice(0, lineCap);
     truncated = true;

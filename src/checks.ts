@@ -34,6 +34,7 @@ import {
 } from "./objects.ts";
 import { prepareEvidenceText, shapeOutput } from "./shaping.ts";
 import { identifier, keyName, preview } from "./validation.ts";
+import { touchSession } from "./workflow_common.ts";
 
 const ENV_ALLOWLIST = [
   "PATH",
@@ -48,6 +49,8 @@ const ENV_ALLOWLIST = [
 ] as const;
 
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
+export const TRUNCATION_MARKER = "\n[output truncated at 8MiB]";
+const CHECK_HEARTBEAT_INTERVAL_MS = 10 * 60 * 1000;
 const CHECK_CALLER_ROLES = new Set(["builder", "judge", "orchestrator"]);
 
 export function allowlistedEnv(): Record<string, string> {
@@ -121,6 +124,7 @@ async function runAllowlistedArgv(input: {
   cwd: string;
   env: Record<string, string>;
   timeoutSec: number;
+  onHeartbeat?: () => void;
 }): Promise<ExecResult> {
   const started = Date.now();
   const cmd = input.argv[0]!;
@@ -131,19 +135,39 @@ async function runAllowlistedArgv(input: {
     let timedOut = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
+    let stdoutTruncated = false;
+    let stderrTruncated = false;
+
+    const readCaptured = (chunks: Buffer[], truncated: boolean): string => {
+      const text = Buffer.concat(chunks).toString("utf8");
+      return truncated ? `${text}${TRUNCATION_MARKER}` : text;
+    };
 
     const finish = (result: ExecResult) => {
       if (settled) return;
       settled = true;
       if (timeoutTimer) clearTimeout(timeoutTimer);
       if (killTimer) clearTimeout(killTimer);
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
       resolvePromise(result);
     };
+
+    if (input.onHeartbeat) {
+      heartbeatTimer = setInterval(() => {
+        try {
+          input.onHeartbeat?.();
+        } catch {
+          // Best-effort lease heartbeat while check runs.
+        }
+      }, CHECK_HEARTBEAT_INTERVAL_MS);
+      heartbeatTimer.unref?.();
+    }
 
     let child: ReturnType<typeof spawn>;
     try {
@@ -167,23 +191,33 @@ async function runAllowlistedArgv(input: {
     }
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdoutBytes >= MAX_CAPTURE_BYTES) return;
-      const slice =
-        stdoutBytes + chunk.byteLength > MAX_CAPTURE_BYTES
-          ? chunk.subarray(0, MAX_CAPTURE_BYTES - stdoutBytes)
-          : chunk;
-      stdoutChunks.push(slice);
-      stdoutBytes += slice.byteLength;
+      if (stdoutBytes >= MAX_CAPTURE_BYTES) {
+        if (chunk.byteLength > 0) stdoutTruncated = true;
+        return;
+      }
+      if (stdoutBytes + chunk.byteLength > MAX_CAPTURE_BYTES) {
+        stdoutChunks.push(chunk.subarray(0, MAX_CAPTURE_BYTES - stdoutBytes));
+        stdoutBytes = MAX_CAPTURE_BYTES;
+        stdoutTruncated = true;
+        return;
+      }
+      stdoutChunks.push(chunk);
+      stdoutBytes += chunk.byteLength;
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderrBytes >= MAX_CAPTURE_BYTES) return;
-      const slice =
-        stderrBytes + chunk.byteLength > MAX_CAPTURE_BYTES
-          ? chunk.subarray(0, MAX_CAPTURE_BYTES - stderrBytes)
-          : chunk;
-      stderrChunks.push(slice);
-      stderrBytes += slice.byteLength;
+      if (stderrBytes >= MAX_CAPTURE_BYTES) {
+        if (chunk.byteLength > 0) stderrTruncated = true;
+        return;
+      }
+      if (stderrBytes + chunk.byteLength > MAX_CAPTURE_BYTES) {
+        stderrChunks.push(chunk.subarray(0, MAX_CAPTURE_BYTES - stderrBytes));
+        stderrBytes = MAX_CAPTURE_BYTES;
+        stderrTruncated = true;
+        return;
+      }
+      stderrChunks.push(chunk);
+      stderrBytes += chunk.byteLength;
     });
 
     if (input.timeoutSec > 0) {
@@ -210,15 +244,15 @@ async function runAllowlistedArgv(input: {
       finish({
         kind: "spawn_error",
         message: error.message,
-        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        stdout: readCaptured(stdoutChunks, stdoutTruncated),
+        stderr: readCaptured(stderrChunks, stderrTruncated),
         durationMs: Math.max(0, Date.now() - started),
       });
     });
 
     child.on("close", (code, signal) => {
-      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
-      const stderr = Buffer.concat(stderrChunks).toString("utf8");
+      const stdout = readCaptured(stdoutChunks, stdoutTruncated);
+      const stderr = readCaptured(stderrChunks, stderrTruncated);
       const durationMs = Math.max(0, Date.now() - started);
       if (timedOut) {
         finish({ kind: "timed_out", stdout, stderr, durationMs });
@@ -597,11 +631,7 @@ export async function runSingleCheck(
         );
     }
 
-    if (session.id !== OPERATOR_SESSION) {
-      store.db
-        .query("UPDATE sessions SET last_seen_at=? WHERE id=?")
-        .run(now, session.id);
-    }
+    touchSession(store, session.id, now);
     store.db
       .query(
         "INSERT INTO events(task_id,actor_session_id,type,payload_json,created_at) VALUES (?,?,?,?,?)",
@@ -671,6 +701,11 @@ export async function runSingleCheck(
       cwd: resolvedCwd,
       env,
       timeoutSec: check.timeout_sec,
+      onHeartbeat: () => {
+        store.write(() => {
+          touchSession(store, sessionId, utc());
+        });
+      },
     });
     execOutcome = { ok: true, exec };
   } catch (error) {
@@ -750,6 +785,7 @@ export async function runSingleCheck(
 
     if (stdoutBlob) recordObjectRow(store.db, stdoutBlob, now);
     if (stderrBlob) recordObjectRow(store.db, stderrBlob, now);
+    touchSession(store, sessionId, now);
 
     if (!execOutcome.ok) {
       const summary = preview(shapeOutput(execOutcome.error.message, 400), 200);

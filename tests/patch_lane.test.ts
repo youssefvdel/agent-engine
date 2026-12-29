@@ -1080,8 +1080,10 @@ test("full patch-lane happy path via compact CLI and idempotency replay", async 
     ["show", workId, "--session", s.judgeSession.id],
     f.home,
   );
-  expect(reviewShowOut.split("\n").length).toBeLessThanOrEqual(4);
+  expect(reviewShowOut.split("\n").length).toBeLessThanOrEqual(6);
   expect(reviewShowOut).toContain("checks=1/1");
+  expect(reviewShowOut).toContain("COMMIT ");
+  expect(reviewShowOut).toContain("FILES ");
 
   // minor finding allowed on approval
   const findingOut = await dispatchAsync(

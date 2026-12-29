@@ -77,7 +77,9 @@ Local Linux server:
 - Default DB `~/.local/state/bitdesk/bitdesk.sqlite` (SQLite WAL).
 - Default evidence/backup root `~/.local/state/bitdesk/` (`objects/sha256/`, `backups/`, `worktrees/`).
 - Override for tests via `BITDESK_HOME=/path/to/private-dir` or `--home`.
-- Source repositories stay at their existing Git roots. Registering a project does not modify its repository; `check run` executes in a temporary detached Git worktree.
+- Source repositories stay at their existing Git roots. Registering a project does not modify its repository; `check run` executes in a temporary detached Git worktree (or pass `--in-repo` / `BITDESK_CHECK_USE_REPO=1` for clean HEAD when gitignored fixtures are needed).
+- **Check output & failure evidence:** Capture is capped at 8 MiB per stream (appends `[output truncated at 8MiB]` when exceeded). Avoid silently redirecting check output to a file (`OBJECTS stdout=- stderr=-`); use `cmd > log 2>&1; rc=$?; tail -40 log; exit $rc` so failed `CR-*` runs retain their failure tail. Inspect blobs with `bk show <sha64> --lines N --offset M` (up to 5000 lines).
+- **Backups:** `bk backup` includes `bitdesk.sqlite` (`VACUUM INTO`), `machine-id`, and all `objects/` blobs verified against `manifest.json` on `bk restore`. Run `bk backup` before risky operations or manual schema changes; automatic pre-migration backups are kept under `~/.local/state/bitdesk/backups/v<N>/` (no automatic pruning).
 - Windows clients can run commands over SSH. **Never** open this WAL database directly through the SMB/Y: network drive.
 
 This is **cooperative local automation**, not isolation from malicious same-user agents. An unrestricted shell-capable agent could bypass workflow role checks by touching files or SQLite directly. Protected daemon/OS account isolation is future security work.

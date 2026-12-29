@@ -18,38 +18,61 @@ export function collapseCarriageReturns(input: string): string {
 export function redactSecrets(input: string): string {
   let out = input;
   // URL userinfo (user:pass@host)
-  out = out.replace(
-    /([a-z][a-z0-9+.-]*:\/\/)([^\s/:@]+):([^\s/@]+)@/gi,
-    "$1[REDACTED:URL_AUTH]@",
-  );
+  if (out.includes("://") && out.includes("@")) {
+    out = out.replace(
+      /([a-z][a-z0-9+.-]{0,31}:\/\/)([^\s/:@]{1,128}):([^\s/@]{1,256})@/gi,
+      "$1[REDACTED:URL_AUTH]@",
+    );
+  }
   // HTTP Authorization tokens
-  out = out.replace(
-    /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi,
-    "Bearer [REDACTED:BEARER]",
-  );
-  out = out.replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/gi, "Basic [REDACTED:BASIC]");
+  if (/Bearer|Basic/i.test(out)) {
+    out = out.replace(
+      /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi,
+      "Bearer [REDACTED:BEARER]",
+    );
+    out = out.replace(
+      /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi,
+      "Basic [REDACTED:BASIC]",
+    );
+  }
   // Provider prefixes
-  out = out.replace(
-    /\bsk-(?:proj-)?[A-Za-z0-9_-]{12,}\b/g,
-    "[REDACTED:SK_KEY]",
-  );
-  out = out.replace(
-    /\b(?:ghp|gho)_[A-Za-z0-9]{16,}\b/g,
-    "[REDACTED:GITHUB_TOKEN]",
-  );
-  out = out.replace(
-    /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-    "[REDACTED:GITHUB_TOKEN]",
-  );
-  out = out.replace(/\bxoxb-[A-Za-z0-9-]{12,}\b/g, "[REDACTED:SLACK_TOKEN]");
-  out = out.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED:AWS_KEY]");
-  out = out.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[REDACTED:GOOGLE_KEY]");
+  if (out.includes("sk-")) {
+    out = out.replace(
+      /\bsk-(?:proj-)?[A-Za-z0-9_-]{12,}\b/g,
+      "[REDACTED:SK_KEY]",
+    );
+  }
+  if (
+    out.includes("ghp_") ||
+    out.includes("gho_") ||
+    out.includes("github_pat_")
+  ) {
+    out = out.replace(
+      /\b(?:ghp|gho)_[A-Za-z0-9]{16,}\b/g,
+      "[REDACTED:GITHUB_TOKEN]",
+    );
+    out = out.replace(
+      /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+      "[REDACTED:GITHUB_TOKEN]",
+    );
+  }
+  if (out.includes("xoxb-")) {
+    out = out.replace(/\bxoxb-[A-Za-z0-9-]{12,}\b/g, "[REDACTED:SLACK_TOKEN]");
+  }
+  if (out.includes("AKIA")) {
+    out = out.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED:AWS_KEY]");
+  }
+  if (out.includes("AIza")) {
+    out = out.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[REDACTED:GOOGLE_KEY]");
+  }
   // Key=Value credentials (PASSWORD=, TOKEN=, API_KEY=, SECRET=)
-  out = out.replace(
-    /\b([A-Za-z0-9_]*(PASSWORD|TOKEN|API_KEY|SECRET))\s*=\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'`;]+)/gi,
-    (_match, key: string, kind: string) =>
-      `${key}=[REDACTED:${kind.toUpperCase()}]`,
-  );
+  if (out.includes("=") && /(?:PASSWORD|TOKEN|API_KEY|SECRET)/i.test(out)) {
+    out = out.replace(
+      /\b([A-Za-z0-9_]{0,64}(PASSWORD|TOKEN|API_KEY|SECRET))\s*=\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'`;]+)/gi,
+      (_match, key: string, kind: string) =>
+        `${key}=[REDACTED:${kind.toUpperCase()}]`,
+    );
+  }
   return out;
 }
 

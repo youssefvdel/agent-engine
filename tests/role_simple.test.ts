@@ -1199,3 +1199,305 @@ test("build finish --in-repo runs checks in primary repo tree so gitignored fixt
   );
   expect(ok).toContain("passed=1 failed=0 stage=work_review");
 });
+
+test("bk show RS-*/RD-*, full PL-*/W-* summaries, T-* links/events, and status title", async () => {
+  const f = makeFixture();
+
+  const aExp = f.engine.registerAgent({ name: "exp", provider: "local" });
+  const aPlan = f.engine.registerAgent({ name: "plan", provider: "local" });
+  const aBuild = f.engine.registerAgent({ name: "build", provider: "local" });
+  const sExp = f.engine.startSession({ agent: aExp.id, adapter: "cli" }).id;
+  const sPlan = f.engine.startSession({ agent: aPlan.id, adapter: "cli" }).id;
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--lane",
+      "feature",
+      "--title",
+      "Full show visibility",
+      "--goal",
+      "Ensure no role content is truncated",
+      "--",
+      "sh",
+      "-c",
+      "seq 1 260",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+
+  // Draft research RD-*
+  const rAdd = await dispatchAsync(
+    [
+      "explore",
+      "add",
+      taskId,
+      "--source",
+      "src/auth.ts:12",
+      "--req",
+      "REQ-1",
+      "--text",
+      "Explorer found token expiry gap",
+      "--session",
+      sExp,
+    ],
+    f.home,
+  );
+  const draftId = /draft=(RD-[A-Za-z0-9]+)/.exec(rAdd)![1]!;
+  const showDraft = await dispatchAsync(["show", draftId], f.home);
+  expect(showDraft).toContain(`RESEARCH_DRAFT ${draftId}`);
+  expect(showDraft).toContain("ITEM R1 source=src/auth.ts:12 req=REQ-1");
+  expect(showDraft).toContain("Explorer found token expiry gap");
+
+  // Sealed research RS-*
+  const longResearchSummary = `RESEARCH_SUM ${"alpha ".repeat(40)}TAIL_RS`;
+  const rFin = await dispatchAsync(
+    [
+      "explore",
+      "finish",
+      taskId,
+      "--summary",
+      longResearchSummary,
+      "--session",
+      sExp,
+    ],
+    f.home,
+  );
+  const rsId = /research=(RS-[A-Za-z0-9]+)/.exec(rFin)![1]!;
+  const showRs = await dispatchAsync(["show", rsId], f.home);
+  expect(showRs).toContain(`RESEARCH ${rsId}`);
+  expect(showRs).toContain("TAIL_RS");
+  expect(showRs).toContain("ITEM R1 source=src/auth.ts:12 req=REQ-1");
+  expect(showRs).toContain("Explorer found token expiry gap");
+
+  // Plan PL-* with long summary + long step detail
+  const longPlanDetail = `PLAN_DETAIL ${"beta ".repeat(65)}TAIL_DETAIL`;
+  await dispatchAsync(
+    [
+      "plan",
+      "add",
+      taskId,
+      "--title",
+      "Patch auth validator",
+      "--reqs",
+      "REQ-1",
+      "--text",
+      longPlanDetail,
+      "--session",
+      sPlan,
+    ],
+    f.home,
+  );
+  const longPlanSummary = `PLAN_SUM ${"gamma ".repeat(40)}TAIL_PL`;
+  const pFin = await dispatchAsync(
+    [
+      "plan",
+      "finish",
+      taskId,
+      "--summary",
+      longPlanSummary,
+      "--session",
+      sPlan,
+    ],
+    f.home,
+  );
+  const plId = /plan=(PL-[A-Za-z0-9]+)/.exec(pFin)![1]!;
+  const showPl = await dispatchAsync(["show", plId], f.home);
+  expect(showPl).toContain("TAIL_PL");
+  expect(showPl).toContain(
+    "STEP S1 order=1 reqs=REQ-1 title=Patch auth validator",
+  );
+  const showPlStep = await dispatchAsync(
+    ["show", plId, "--step", "S1"],
+    f.home,
+  );
+  expect(showPlStep).toContain("TAIL_DETAIL");
+
+  // Judge approves plan so builder can finish
+  const aJudge = f.engine.registerAgent({
+    name: "judge",
+    provider: "external",
+  });
+  const sJudge = f.engine.startSession({ agent: aJudge.id, adapter: "cli" }).id;
+  await dispatchAsync(
+    [
+      "review",
+      "finish",
+      plId,
+      "--approve",
+      "--note",
+      "ok",
+      "--session",
+      sJudge,
+    ],
+    f.home,
+  );
+
+  // Builder commits a file and finishes with a long summary (>200 chars)
+  writeFileSync(join(f.repo, "feature.txt"), "hello\n");
+  execFileSync("git", ["-C", f.repo, "add", "feature.txt"]);
+  execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "add feature"]);
+  const longWorkSummary = `WORK_SUM ${"delta ".repeat(45)}TAIL_W`;
+  const bFin = await dispatchAsync(
+    [
+      "build",
+      "finish",
+      taskId,
+      "--summary",
+      longWorkSummary,
+      "--session",
+      sBuild,
+    ],
+    f.home,
+  );
+  const wId = /work=(W-[A-Za-z0-9]+)/.exec(bFin)![1]!;
+  const showW = await dispatchAsync(["show", wId], f.home);
+  expect(showW).toContain("TAIL_W");
+  expect(showW).toContain("COMMIT ");
+  expect(showW).toContain("FILES feature.txt");
+
+  // Check status includes active task title
+  const statusOut = await dispatchAsync(
+    ["status", "--session", sBuild],
+    f.home,
+  );
+  expect(statusOut).toContain(`ACTIVE ${taskId} "Full show visibility"`);
+
+  // Check bk show T-* includes LINKS, TITLE, GOAL, EVENTS
+  const showT = await dispatchAsync(["show", taskId], f.home);
+  expect(showT).toContain(`LINKS contract=`);
+  expect(showT).toContain(`plan=${plId}`);
+  expect(showT).toContain(`work=${wId}`);
+  expect(showT).toContain("TITLE Full show visibility");
+  expect(showT).toContain("GOAL Ensure no role content is truncated");
+  expect(showT).toContain("EVENTS");
+
+  // Check bk show <sha64> --lines 260 and --offset 250
+  const checks = f.engine.checkList({ task: taskId });
+  const stdoutSha = checks[0]!.latestRun!.stdout_sha256!;
+  const full260 = await dispatchAsync(
+    ["show", stdoutSha, "--lines", "260"],
+    f.home,
+  );
+  expect(full260).toContain("truncated=0");
+  expect(full260).toContain("\n260");
+  const paged = await dispatchAsync(
+    ["show", stdoutSha, "--lines", "5", "--offset", "250"],
+    f.home,
+  );
+  expect(paged).toContain("offset=250");
+  expect(paged).toContain("251");
+  expect(paged).toContain("255");
+  expect(paged).not.toContain("\n256");
+});
+
+test("touchSession refreshes active non-expired assignment leases only", async () => {
+  const f = makeFixture();
+
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Lease refresh",
+      "--goal",
+      "Keep active leases alive",
+      "--to",
+      sBuild,
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+  f.engine.claim({ task: taskId, role: "builder", session: sBuild });
+
+  // Set lease to expire 5 minutes from now (still active, not expired).
+  const soon = new Date(Date.now() + 5 * 60_000).toISOString();
+  f.engine.store.db
+    .query(
+      "UPDATE assignments SET lease_expires_at=? WHERE task_id=? AND session_id=?",
+    )
+    .run(soon, taskId, sBuild);
+
+  // Calling send touches session -> extends active lease to ~30m from now.
+  f.engine.send({
+    task: taskId,
+    from: sBuild,
+    to: "S-operator",
+    body: "still working",
+  });
+  const afterRefresh = f.engine.store.db
+    .query<{ lease_expires_at: string }, [string, string]>(
+      "SELECT lease_expires_at FROM assignments WHERE task_id=? AND session_id=?",
+    )
+    .get(taskId, sBuild)!;
+  expect(Date.parse(afterRefresh.lease_expires_at)).toBeGreaterThan(
+    Date.now() + 20 * 60_000,
+  );
+
+  // Set lease to the past (expired) -> touchSession must NOT resurrect it.
+  const past = new Date(Date.now() - 60_000).toISOString();
+  f.engine.store.db
+    .query(
+      "UPDATE assignments SET lease_expires_at=? WHERE task_id=? AND session_id=?",
+    )
+    .run(past, taskId, sBuild);
+  expect(() =>
+    f.engine.send({
+      task: taskId,
+      from: sBuild,
+      to: "S-operator",
+      body: "too late",
+    }),
+  ).toThrow("Assignment expired");
+  const afterExpired = f.engine.store.db
+    .query<{ lease_expires_at: string }, [string, string]>(
+      "SELECT lease_expires_at FROM assignments WHERE task_id=? AND session_id=?",
+    )
+    .get(taskId, sBuild)!;
+  expect(afterExpired.lease_expires_at).toBe(past);
+});
+
+test("check capture appends explicit truncation marker past 8MiB", async () => {
+  const f = makeFixture();
+
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Big output",
+      "--goal",
+      "Mark truncated capture",
+      "--",
+      "sh",
+      "-c",
+      "head -c 8388700 /dev/zero | tr '\\0' 'a'",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[A-Za-z0-9]+)/.exec(startOut)![1]!;
+  await dispatchAsync(
+    ["build", "finish", taskId, "--summary", "emit 8MiB+", "--session", sBuild],
+    f.home,
+  );
+  const sha = f.engine.checkList({ task: taskId })[0]!.latestRun!
+    .stdout_sha256!;
+  const obj = f.engine.evidenceShow(sha, 10, 0, 9 * 1024 * 1024);
+  expect(obj.excerpt).toContain("[output truncated at 8MiB]");
+});
