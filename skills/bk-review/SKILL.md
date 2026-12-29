@@ -8,14 +8,18 @@ description: Independently review plans and finished work with `bk review`.
 You must use a **different `agent_id`** from the author (enforced by SQLite triggers).
 
 ```sh
-# 1. Check waiting plan_review / work_review tasks
+# 1. Read waiting reviews and handoff brief
 bk review inbox
+bk brief [TASK]
 
-# 2. Inspect the current artifact (plan or work)
+# 2. Inspect artifact (full summary, commit, files, evidence, open findings) & check logs
 bk show <PL-ID|W-ID>
+bk show CR-<ID> --stdout|--stderr [--lines N] [--offset M]
+bk show <sha-or-prefix> --out <FILE>
+bk review findings <T-ID|PL-ID|W-ID>
 
-# 3. Optional: add 1 or more findings in 1 call (severity: blocker | major | minor)
-bk review add --text "severity: major
+# 3. Optional: add 1 or more findings in 1 call (attach logs/traces with --file)
+bk review add [--file f1,f2] --text "severity: major
 req: REQ-1
 Missing null check when token header is empty."
 

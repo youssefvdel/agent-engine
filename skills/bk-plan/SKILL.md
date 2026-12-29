@@ -6,7 +6,10 @@ description: Turn research into contract-covering implementation steps with `bk 
 # `bk plan`
 
 ```sh
-# 1. Check waiting planning tasks + any review rejection messages
+# 1. Read brief, sealed research, contract, and any rejection findings
+bk brief [TASK]
+bk show RS-<ID>         # full research summary + all items
+bk show C-<ID>          # full contract requirements & check argv
 bk plan inbox
 
 # 2. Add 1 or more steps in 1 call (every mandatory REQ must be covered by reqs:)
@@ -20,12 +23,13 @@ Cover near-expiry refresh in tests/auth.test.ts."
 # 3. Edit an existing step in place (before finish)
 bk plan edit S1 --old "old text" --new "new text"   # or --title/--reqs/--text
 
-# 4. Hand off to judge (plan_review)
+# 4. Hand off to judge (--summary up to 12000 chars or --summary-file FILE)
 bk plan finish --summary "Two-step expiry fix and test plan"
 ```
 
 ## After Plan Rejection
 ```sh
+bk review findings <T-ID|PL-ID>
 bk plan add --text "title: Revised step
 reqs: REQ-1
 Address finding F-..."
