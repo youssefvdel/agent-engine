@@ -13,6 +13,8 @@ Every role lane shares the exact same simple rhythm. When omitted, BitDesk **aut
 - Generates sequential keys (`R1`, `R2`, `S1`, `S2`) for research notes and plan steps.
 - Resolves the current review artifact (`PL-*` / `W-*`) on `plan_review` / `work_review`.
 - Reads the current `--if-version` / `--if-draft-version` from SQLite (explicit stale versions still fail with `VERSION_CONFLICT`).
+- Detects **Git file-overlap conflicts** at `bk build finish` against other active tasks in the same repo (prints `CONFLICT files=... with=...` and surfaces them in `bk web` without forcing agents to manually declare waves).
+- Auto-routes `bk message send` to the next role holder on the active task when `--to` is omitted.
 
 | Role | `inbox` | `add` *(1 item or `--file` batch separated by `---`)* | `finish` |
 | --- | --- | --- | --- |
@@ -116,6 +118,7 @@ bk lead finish --kind merge --ref main --note "Shipped"
 
 ## 5. Dashboard (`bk web`) Alignment
 - Landing page `/` lists all tracked repositories with **open**, **done**, and **unread** counts.
-- Per-repo routes match clean paths: `/{repo}`, `/{repo}/tasks/{num}`, `/{repo}/waves`, `/{repo}/inbox`, `/{repo}/activity`.
+- Per-repo routes match clean paths: `/{repo}`, `/{repo}/tasks/{num}`, `/{repo}/inbox`, `/{repo}/activity`.
+- No separate `Waves` tab or `wave N` pills — task rows show **`blocked by #N`** (declared blockers) and **`file overlap with #N`** (auto-detected Git conflicts) directly inline.
 - `/{repo}/inbox` displays **live role queues** (`bk lead inbox`, `bk explore inbox`, `bk plan inbox`, `bk build inbox`, `bk review inbox`) above messages.
-- `/{repo}/tasks/{num}` shows the exact **CLI command** for the task's current stage in the right sidebar.
+- `/{repo}/tasks/{num}` shows the exact **CLI command** for the task's current stage and any auto-detected file conflicts in the right sidebar.

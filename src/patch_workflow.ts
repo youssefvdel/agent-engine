@@ -7,6 +7,7 @@ import { BitDeskError, ensure } from "./errors.ts";
 import { queueRoleHandoffNotice } from "./role_queues.ts";
 import {
   captureGitSnapshot,
+  changedFilesForCommit,
   checkedRepository,
   headCommitOid,
   resolveBranchRefOid,
@@ -62,6 +63,64 @@ export type WorkSubmitResult = {
   task: TaskRow;
   checksQueued: number;
 };
+
+export type FileConflict = {
+  otherTaskId: string;
+  otherTitle: string;
+  otherStage: string;
+  files: string[];
+};
+
+function parseChangedFiles(bodyJson: string): string[] {
+  try {
+    const parsed = JSON.parse(bodyJson) as { changedFiles?: unknown };
+    if (!Array.isArray(parsed.changedFiles)) return [];
+    return parsed.changedFiles.filter(
+      (f): f is string => typeof f === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function findActiveFileConflicts(
+  store: Store,
+  input: { projectId: string; taskId: string; changedFiles: string[] },
+): FileConflict[] {
+  if (input.changedFiles.length === 0) return [];
+  const mine = new Set(input.changedFiles);
+  const rows = store.db
+    .query<
+      {
+        task_id: string;
+        title: string;
+        stage: string;
+        body_json: string;
+      },
+      [string, string]
+    >(
+      `SELECT t.id AS task_id, t.title, t.stage, a.body_json
+       FROM tasks t
+       JOIN artifacts a ON a.id = t.current_work_id
+       WHERE t.project_id = ?
+         AND t.id <> ?
+         AND t.stage IN ('building','verifying','work_review','verified')`,
+    )
+    .all(input.projectId, input.taskId);
+  const conflicts: FileConflict[] = [];
+  for (const r of rows) {
+    const overlap = parseChangedFiles(r.body_json).filter((f) => mine.has(f));
+    if (overlap.length > 0) {
+      conflicts.push({
+        otherTaskId: r.task_id,
+        otherTitle: r.title,
+        otherStage: r.stage,
+        files: overlap.slice(0, 10),
+      });
+    }
+  }
+  return conflicts;
+}
 
 export function workSubmit(
   store: Store,
@@ -157,6 +216,10 @@ export function workSubmit(
     binding,
     ...(worktreeNorm === null ? {} : { worktreePath: worktreeNorm }),
   });
+  const changedFiles = changedFilesForCommit(
+    captured.worktreePath,
+    captured.commitOid,
+  );
 
   return store.write(() => {
     const replay = checkIdempotencyReplay(store, {
@@ -260,6 +323,12 @@ export function workSubmit(
         stamp,
       );
 
+    const conflicts = findActiveFileConflicts(store, {
+      projectId: task.project_id,
+      taskId: task.id,
+      changedFiles,
+    });
+
     const revRow = store.db
       .query<{ next_rev: number }, [string]>(
         "SELECT COALESCE(MAX(revision),0)+1 AS next_rev FROM artifacts WHERE task_id=? AND kind='work'",
@@ -273,6 +342,7 @@ export function workSubmit(
       treeOid: captured.treeOid,
       sourceRef: captured.sourceRef,
       worktree: captured.worktreePath,
+      changedFiles,
     };
     const bodyJson = JSON.stringify(bodyObj);
     const bodySha256 = digest(bodyJson);
@@ -345,11 +415,27 @@ export function workSubmit(
         revision,
         commitOid: captured.commitOid,
         checksQueued: checks.length,
+        changedFiles: changedFiles.slice(0, 20),
+        ...(conflicts.length > 0
+          ? {
+              conflicts: conflicts.map((c) => ({
+                taskId: c.otherTaskId,
+                files: c.files,
+              })),
+            }
+          : {}),
       },
       stamp,
     );
 
-    const outputText = `OK work=${workId} snapshot=${snapshotId} rev=${revision} stage=verifying checks=${checks.length}`;
+    const conflictHint =
+      conflicts.length > 0
+        ? `\nCONFLICT files=${[...new Set(conflicts.flatMap((c) => c.files))].slice(0, 3).join(",")} with=${conflicts
+            .map((c) => c.otherTaskId)
+            .slice(0, 3)
+            .join(",")}`
+        : "";
+    const outputText = `OK work=${workId} snapshot=${snapshotId} rev=${revision} stage=verifying checks=${checks.length}${conflictHint}`;
     saveIdempotencyRecord(store, {
       sessionId: session.id,
       operation: "work.submit",

@@ -19,6 +19,7 @@ import type {
   TaskRow,
 } from "./model.ts";
 import { readObjectExcerpt } from "./objects.ts";
+import { findActiveFileConflicts } from "./patch_workflow.ts";
 import { allRoleQueues } from "./role_queues.ts";
 import { identifier, nonnegativeInteger } from "./validation.ts";
 
@@ -365,6 +366,48 @@ function getProjectDetail(store: Store, projectRef: string) {
       taskNumber: taskNumbers.get(item.taskId) ?? 0,
     }));
 
+  const conflictsByTask: Record<
+    string,
+    Array<{ otherTaskId: string; otherNumber: number; files: string[] }>
+  > = {};
+  for (const t of tasks) {
+    if (
+      !t.current_work_id ||
+      !["building", "verifying", "work_review", "verified"].includes(t.stage)
+    ) {
+      continue;
+    }
+    const art = store.db
+      .query<{ body_json: string }, [string]>(
+        "SELECT body_json FROM artifacts WHERE id=?",
+      )
+      .get(t.current_work_id);
+    if (!art) continue;
+    let changedFiles: string[] = [];
+    try {
+      const parsed = JSON.parse(art.body_json) as { changedFiles?: unknown };
+      if (Array.isArray(parsed.changedFiles)) {
+        changedFiles = parsed.changedFiles.filter(
+          (f): f is string => typeof f === "string",
+        );
+      }
+    } catch {
+      changedFiles = [];
+    }
+    const found = findActiveFileConflicts(store, {
+      projectId: id,
+      taskId: t.id,
+      changedFiles,
+    });
+    if (found.length > 0) {
+      conflictsByTask[t.id] = found.map((c) => ({
+        otherTaskId: c.otherTaskId,
+        otherNumber: taskNumbers.get(c.otherTaskId) ?? 0,
+        files: c.files,
+      }));
+    }
+  }
+
   return {
     project: {
       ...project,
@@ -376,6 +419,7 @@ function getProjectDetail(store: Store, projectRef: string) {
       number: taskNumbers.get(t.id) ?? 0,
     })),
     waves,
+    conflictsByTask,
     liveAssignments,
     roleQueues: {
       lead: enrichQueue(rawQueues.lead),
@@ -504,6 +548,42 @@ function getTaskDetail(store: Store, taskId: string) {
     dependsOnNumber: taskNumbers.get(u.dependsOnTaskId) ?? 0,
   }));
 
+  let conflicts: Array<{
+    otherTaskId: string;
+    otherNumber: number;
+    otherTitle: string;
+    otherStage: string;
+    files: string[];
+  }> = [];
+  if (
+    task.current_work_id &&
+    ["building", "verifying", "work_review", "verified"].includes(task.stage)
+  ) {
+    const curArt = artifacts.find((a) => a.id === task.current_work_id);
+    if (curArt) {
+      try {
+        const parsed = JSON.parse(curArt.body_json) as {
+          changedFiles?: unknown;
+        };
+        const changedFiles = Array.isArray(parsed.changedFiles)
+          ? parsed.changedFiles.filter(
+              (f): f is string => typeof f === "string",
+            )
+          : [];
+        conflicts = findActiveFileConflicts(store, {
+          projectId: task.project_id,
+          taskId: task.id,
+          changedFiles,
+        }).map((c) => ({
+          ...c,
+          otherNumber: taskNumbers.get(c.otherTaskId) ?? 0,
+        }));
+      } catch {
+        conflicts = [];
+      }
+    }
+  }
+
   return {
     task: {
       ...task,
@@ -516,6 +596,7 @@ function getTaskDetail(store: Store, taskId: string) {
     checkRuns,
     reviews,
     findings,
+    conflicts,
     messages: messages.map((m) => ({
       ...m,
       task_number: m.task_id ? (taskNumbers.get(m.task_id) ?? null) : null,

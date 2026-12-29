@@ -5,7 +5,6 @@ import {
   ClockIcon,
   GitBranchIcon,
   InboxIcon,
-  LayersIcon,
   PulseIcon,
   RefreshIcon,
   RepoIcon,
@@ -31,7 +30,7 @@ import type {
   SessionRow,
 } from "./types.ts";
 
-type RepoTab = "tasks" | "waves" | "inbox" | "activity";
+type RepoTab = "tasks" | "inbox" | "activity";
 type OpenFilter = "open" | "closed" | "all";
 type LaneFilter = "all" | "patch" | "feature";
 
@@ -85,7 +84,7 @@ function parseLocation(): Route {
     }
     return { repoSlug, taskRef: null, tab: "tasks" };
   }
-  if (section === "waves" || section === "inbox" || section === "activity") {
+  if (section === "inbox" || section === "activity") {
     return { repoSlug, taskRef: null, tab: section };
   }
   return { repoSlug, taskRef: null, tab: "tasks" };
@@ -215,22 +214,13 @@ export function App() {
     return map;
   }, [projectDetail]);
 
-  const waveMetaByTask = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        wave: number;
-        status: "done" | "ready" | "blocked";
-        unmetNumbers: number[];
-      }
-    >();
+  const unmetByTask = useMemo(() => {
+    const map = new Map<string, number[]>();
     for (const w of projectDetail?.waves ?? []) {
       for (const item of w.tasks) {
-        map.set(item.task.id, {
-          wave: w.wave,
-          status: item.status,
-          unmetNumbers: item.unmetNumbers,
-        });
+        if (item.unmetNumbers.length > 0) {
+          map.set(item.task.id, item.unmetNumbers);
+        }
       }
     }
     return map;
@@ -361,12 +351,6 @@ export function App() {
                     label: "Tasks",
                     icon: <TaskOpenIcon className="h-4 w-4" />,
                     count: openCount,
-                  },
-                  {
-                    key: "waves",
-                    label: "Waves",
-                    icon: <LayersIcon className="h-4 w-4" />,
-                    count: projectDetail?.waves.length ?? 0,
                   },
                   {
                     key: "inbox",
@@ -743,7 +727,9 @@ export function App() {
                 <ul className="divide-y divide-[#21262d]">
                   {filteredTasks.map((task) => {
                     const roles = assignmentsByTask.get(task.id) ?? [];
-                    const waveInfo = waveMetaByTask.get(task.id);
+                    const unmetNumbers = unmetByTask.get(task.id) ?? [];
+                    const conflicts =
+                      projectDetail?.conflictsByTask[task.id] ?? [];
                     const href = `/${encodeURIComponent(repoSlug)}/tasks/${task.number}`;
                     return (
                       <li
@@ -778,11 +764,6 @@ export function App() {
                               <span className="inline-flex items-center rounded-full border border-[#30363d] bg-[#21262d] px-2 py-0.5 text-[11px] font-medium text-[#848d97]">
                                 {task.lane}
                               </span>
-                              {waveInfo && (
-                                <span className="inline-flex items-center rounded-full border border-[#30363d] px-2 py-0.5 text-[11px] tabular-nums text-[#848d97]">
-                                  wave {waveInfo.wave}
-                                </span>
-                              )}
                             </div>
 
                             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#848d97]">
@@ -805,11 +786,17 @@ export function App() {
                                   </strong>
                                 </span>
                               )}
-                              {waveInfo && waveInfo.unmetNumbers.length > 0 && (
+                              {unmetNumbers.length > 0 && (
                                 <span className="text-[#e3b341]">
                                   blocked by{" "}
-                                  {waveInfo.unmetNumbers
-                                    .map((n) => `#${n}`)
+                                  {unmetNumbers.map((n) => `#${n}`).join(", ")}
+                                </span>
+                              )}
+                              {conflicts.length > 0 && (
+                                <span className="text-[#ff7b72]">
+                                  file overlap with{" "}
+                                  {conflicts
+                                    .map((c) => `#${c.otherNumber}`)
                                     .join(", ")}
                                 </span>
                               )}
@@ -826,95 +813,6 @@ export function App() {
                 </ul>
               )}
             </div>
-          </div>
-        ) : route.tab === "waves" ? (
-          <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:px-6">
-            <div>
-              <h1 className="text-xl font-semibold text-[#e6edf3]">
-                Execution waves
-              </h1>
-              <p className="mt-1 text-sm text-[#848d97]">
-                Tasks in the same wave can run in parallel. Later waves wait for
-                their declared dependencies.
-              </p>
-            </div>
-            {(projectDetail?.waves ?? []).map((wave) => {
-              const mode = wave.tasks.length > 1 ? "parallel" : "serial";
-              return (
-                <section
-                  key={wave.wave}
-                  className="overflow-hidden rounded-md border border-[#30363d]"
-                >
-                  <div className="flex items-center justify-between border-b border-[#30363d] bg-[#161b22] px-4 py-2.5">
-                    <div className="flex items-center gap-2">
-                      <LayersIcon className="h-4 w-4 text-[#848d97]" />
-                      <h2 className="text-sm font-semibold text-[#e6edf3]">
-                        Wave {wave.wave}
-                      </h2>
-                      <span className="rounded-full border border-[#30363d] bg-[#0d1117] px-2 py-0.5 text-[11px] font-medium text-[#848d97]">
-                        {mode}
-                      </span>
-                    </div>
-                    <span className="tabular-nums text-xs text-[#848d97]">
-                      {wave.tasks.length}{" "}
-                      {wave.tasks.length === 1 ? "task" : "tasks"}
-                    </span>
-                  </div>
-                  <ul className="divide-y divide-[#21262d]">
-                    {wave.tasks.map((item) => (
-                      <li
-                        key={item.task.id}
-                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[#161b22]"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <TaskStatusIcon stage={item.task.stage} />
-                          <a
-                            href={`/${encodeURIComponent(repoSlug)}/tasks/${item.task.number}`}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigate({
-                                repoSlug,
-                                taskRef: String(item.task.number),
-                                tab: "tasks",
-                              });
-                            }}
-                            className="truncate text-sm font-semibold text-[#e6edf3] hover:text-[#58a6ff]"
-                          >
-                            {item.task.title}
-                          </a>
-                          <span className="font-mono-data text-xs text-[#6e7681]">
-                            #{item.task.number}
-                          </span>
-                          <span
-                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${labelStyle(item.task.stage)}`}
-                          >
-                            {humanStage(item.task.stage)}
-                          </span>
-                        </div>
-                        <div className="text-xs">
-                          {item.unmetNumbers.length > 0 ? (
-                            <span className="text-[#e3b341]">
-                              waiting on{" "}
-                              {item.unmetNumbers.map((n) => `#${n}`).join(", ")}
-                            </span>
-                          ) : (
-                            <span
-                              className={
-                                item.status === "done"
-                                  ? "text-[#a371f7]"
-                                  : "text-[#3fb950]"
-                              }
-                            >
-                              {item.status}
-                            </span>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              );
-            })}
           </div>
         ) : route.tab === "inbox" ? (
           <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:px-6">

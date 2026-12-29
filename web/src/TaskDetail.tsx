@@ -908,6 +908,32 @@ export function TaskDetail({
             )}
           </div>
 
+          {data.conflicts.length > 0 && (
+            <div className="border-b border-[#21262d] pb-4">
+              <h3 className="mb-2 font-semibold text-[#ff7b72]">
+                File conflicts (auto-detected)
+              </h3>
+              <ul className="space-y-2">
+                {data.conflicts.map((c) => (
+                  <li key={c.otherTaskId} className="space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onSelectTask(c.otherNumber)}
+                      className="inline-flex items-center gap-1.5 text-left text-[#ff7b72] hover:underline"
+                    >
+                      <AlertIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="font-mono-data">#{c.otherNumber}</span>
+                      <span className="text-[#c9d1d9]">{c.otherTitle}</span>
+                    </button>
+                    <div className="font-mono-data truncate text-[11px] text-[#848d97]">
+                      {c.files.join(", ")}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="border-b border-[#21262d] pb-4">
             <h3 className="mb-2 font-semibold text-[#848d97]">CLI command</h3>
             <pre className="font-mono-data overflow-x-auto rounded-md border border-[#21262d] bg-[#010409] px-2.5 py-2 text-[11px] text-[#c9d1d9]">

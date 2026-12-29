@@ -241,3 +241,73 @@ export function queueRoleHandoffNotice(
     )
     .run(inserted.id, holder.session_id);
 }
+
+/**
+ * Resolves the natural recipient session for a task-linked message when `--to`
+ * is omitted. Returns null if no unambiguous other role holder exists.
+ */
+export function resolveAutoRecipient(
+  store: Store,
+  input: { taskId: string; senderSessionId: string },
+): string | null {
+  const task = store.db
+    .query<{ stage: TaskStage }, [string]>("SELECT stage FROM tasks WHERE id=?")
+    .get(input.taskId);
+  if (!task) return null;
+
+  const callerAssignment = store.db
+    .query<{ role: Role }, [string, string]>(
+      `SELECT role FROM assignments
+       WHERE task_id=? AND session_id=? AND status='active'
+       ORDER BY updated_at DESC LIMIT 1`,
+    )
+    .get(input.taskId, input.senderSessionId);
+
+  let preferredRoles: Role[];
+  switch (callerAssignment?.role) {
+    case "explorer":
+      preferredRoles = ["planner", "orchestrator"];
+      break;
+    case "planner":
+      preferredRoles = ["judge", "orchestrator"];
+      break;
+    case "builder":
+      preferredRoles = ["judge", "orchestrator"];
+      break;
+    case "judge":
+      preferredRoles =
+        task.stage === "planning" || task.stage === "plan_review"
+          ? ["planner", "orchestrator"]
+          : ["builder", "orchestrator"];
+      break;
+    case "orchestrator": {
+      const cat = categoryForStage(task.stage);
+      preferredRoles = cat
+        ? [
+            roleCategoryToInternal(cat),
+            "builder",
+            "judge",
+            "planner",
+            "explorer",
+          ]
+        : ["builder", "judge", "planner", "explorer"];
+      break;
+    }
+    default:
+      return null;
+  }
+
+  const findHolder = store.db.query<{ session_id: string }, [string, string]>(
+    `SELECT session_id FROM assignments
+     WHERE task_id=? AND role=? AND status IN ('active','offered')
+     ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC
+     LIMIT 1`,
+  );
+  for (const r of preferredRoles) {
+    const hit = findHolder.get(input.taskId, r);
+    if (hit && hit.session_id !== input.senderSessionId) {
+      return hit.session_id;
+    }
+  }
+  return null;
+}

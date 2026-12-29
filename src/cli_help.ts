@@ -84,7 +84,8 @@ const TOPICS: Record<string, string> = {
   inbox: `bk inbox [--session ID] [--limit N] [--cursor C]
   bk inbox ack MESSAGE --session ID  (use 'bk show M-...' to read a message)`,
 
-  message: `bk message send --to SESSION (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]`,
+  message: `bk message send [--to SESSION] (--text TEXT | --text-file F) --session ID [--task ID] [--key KEY]
+  Omitting --to auto-routes to the next role holder on your active task.`,
 
   project: `bk project add PATH --name NAME | list [--limit N] [--cursor C]`,
 

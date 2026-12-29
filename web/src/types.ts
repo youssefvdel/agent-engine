@@ -134,6 +134,17 @@ export interface RoleQueueItem {
   assignmentStatus: string | null;
 }
 
+export interface TaskConflictSummary {
+  otherTaskId: string;
+  otherNumber: number;
+  files: string[];
+}
+
+export interface TaskConflictDetail extends TaskConflictSummary {
+  otherTitle: string;
+  otherStage: string;
+}
+
 export interface ProjectDetailResponse {
   project: {
     id: string;
@@ -155,6 +166,7 @@ export interface ProjectDetailResponse {
   } | null;
   tasks: TaskRow[];
   waves: ScheduleWave[];
+  conflictsByTask: Record<string, TaskConflictSummary[]>;
   liveAssignments: AssignmentRow[];
   roleQueues: Record<RoleCategory, RoleQueueItem[]>;
   messages: MessageRow[];
@@ -259,6 +271,7 @@ export interface TaskDetailResponse {
   checkRuns: CheckRunRow[];
   reviews: ReviewRow[];
   findings: FindingRow[];
+  conflicts: TaskConflictDetail[];
   messages: MessageRow[];
   events: EventRow[];
   unmet: UnmetDependency[];

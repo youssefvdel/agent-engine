@@ -25,7 +25,11 @@ import { Store, homePath } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { BitDeskError, classify } from "./errors.ts";
 import { SCHEMA_VERSION } from "./migrations.ts";
-import { isRoleCategory, roleInboxNotice } from "./role_queues.ts";
+import {
+  isRoleCategory,
+  resolveAutoRecipient,
+  roleInboxNotice,
+} from "./role_queues.ts";
 import { handleSimpleRoleAdd, handleSimpleRoleCommand } from "./role_simple.ts";
 import { nonnegativeInteger, preview, resolveTextInput } from "./validation.ts";
 import { startWebServer } from "./web_server.ts";
@@ -728,7 +732,35 @@ function dispatchCore(
 
     if (group === "message" && action === "send") {
       verifyFlags(p, ["to", "text", "text-file", "task", "key", "session"], 2);
-      const task = p.flags.get("task");
+      const from = callerSession(p.flags);
+      let task = p.flags.get("task");
+      let to = p.flags.get("to");
+      if (to === undefined) {
+        if (task === undefined) {
+          const active = engine.activeAssignmentsForSession(from);
+          if (active.length === 1) {
+            task = active[0]!.task_id;
+          } else {
+            throw new BitDeskError(
+              "USAGE",
+              "Pass --to SESSION (auto-routing requires 1 active task)",
+              2,
+            );
+          }
+        }
+        const resolved = resolveAutoRecipient(engine.store, {
+          taskId: task,
+          senderSessionId: from,
+        });
+        if (!resolved) {
+          throw new BitDeskError(
+            "USAGE",
+            `No target role assigned on ${task}; pass --to SESSION`,
+            2,
+          );
+        }
+        to = resolved;
+      }
       const key = p.flags.get("key");
       const body = resolveTextInput(
         p.flags.get("text"),
@@ -737,8 +769,8 @@ function dispatchCore(
         16000,
       );
       const r = engine.send({
-        from: callerSession(p.flags),
-        to: getFlag(p.flags, "to"),
+        from,
+        to,
         body,
         ...(task === undefined ? {} : { task }),
         ...(key === undefined ? {} : { key }),

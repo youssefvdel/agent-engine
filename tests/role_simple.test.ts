@@ -249,3 +249,139 @@ test("full feature lane runs end-to-end with only inbox / add / finish", async (
   );
   expect(leadFin).toContain("stage=delivered");
 });
+
+test("workSubmit detects overlapping Git files across active tasks without manual dependencies", async () => {
+  const f = makeFixture();
+  const a1 = f.engine.registerAgent({ name: "b1", provider: "local" });
+  const a2 = f.engine.registerAgent({ name: "b2", provider: "local" });
+  const s1 = f.engine.startSession({ agent: a1.id, adapter: "cli" }).id;
+  const s2 = f.engine.startSession({ agent: a2.id, adapter: "cli" }).id;
+
+  const t1Out = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Task A",
+      "--goal",
+      "Edit shared.ts",
+      "--to",
+      s1,
+      "--role",
+      "builder",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const t1 = /task=(T-[a-f0-9]+)/.exec(t1Out)![1]!;
+  const t2Out = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Task B",
+      "--goal",
+      "Also edit shared.ts",
+      "--to",
+      s2,
+      "--role",
+      "builder",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const t2 = /task=(T-[a-f0-9]+)/.exec(t2Out)![1]!;
+
+  writeFileSync(join(f.repo, "shared.ts"), "export const v = 1;\n");
+  execFileSync("git", ["-C", f.repo, "add", "shared.ts"]);
+  execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "task a change"]);
+
+  const sub1 = await dispatchAsync(
+    [
+      "build",
+      "submit",
+      t1,
+      "--summary",
+      "Touched shared.ts",
+      "--worktree",
+      f.repo,
+      "--session",
+      s1,
+    ],
+    f.home,
+  );
+  expect(sub1).not.toContain("CONFLICT");
+
+  writeFileSync(join(f.repo, "shared.ts"), "export const v = 2;\n");
+  execFileSync("git", ["-C", f.repo, "add", "shared.ts"]);
+  execFileSync("git", ["-C", f.repo, "commit", "-q", "-m", "task b change"]);
+
+  const sub2 = await dispatchAsync(
+    [
+      "build",
+      "submit",
+      t2,
+      "--summary",
+      "Also touched shared.ts",
+      "--worktree",
+      f.repo,
+      "--session",
+      s2,
+    ],
+    f.home,
+  );
+  expect(sub2).toContain("CONFLICT files=shared.ts");
+  expect(sub2).toContain(`with=${t1}`);
+});
+
+test("message send auto-routes when --to and --task are omitted", async () => {
+  const f = makeFixture();
+  const aBuild = f.engine.registerAgent({ name: "b", provider: "local" });
+  const aJudge = f.engine.registerAgent({ name: "j", provider: "local" });
+  const sBuild = f.engine.startSession({ agent: aBuild.id, adapter: "cli" }).id;
+  const sJudge = f.engine.startSession({ agent: aJudge.id, adapter: "cli" }).id;
+
+  const startOut = await dispatchAsync(
+    [
+      "lead",
+      "start",
+      "--path",
+      f.repo,
+      "--title",
+      "Auto route msg",
+      "--goal",
+      "Verify optional --to",
+      "--to",
+      sBuild,
+      "--role",
+      "builder",
+      "--",
+      "echo",
+      "ok",
+    ],
+    f.home,
+  );
+  const taskId = /task=(T-[a-f0-9]+)/.exec(startOut)![1]!;
+  f.engine.claim({ task: taskId, session: sBuild, role: "builder" });
+  f.engine.assign({
+    task: taskId,
+    session: sJudge,
+    role: "judge",
+    expectedVersion: f.engine.task(taskId).version,
+  });
+
+  const sent = await dispatchAsync(
+    ["message", "send", "--text", "Ready for your eyes", "--session", sBuild],
+    f.home,
+  );
+  expect(sent).toContain(`to=${sJudge}`);
+  expect(f.engine.inbox(sJudge)[0]?.body).toBe("Ready for your eyes");
+});

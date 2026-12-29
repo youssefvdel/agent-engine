@@ -292,6 +292,31 @@ export function assertContainedCwd(
   return targetReal;
 }
 
+export function changedFilesForCommit(
+  repoPath: string,
+  commitOid: string,
+): string[] {
+  try {
+    const raw = gitRaw(
+      repoPath,
+      "diff-tree",
+      "--root",
+      "--no-commit-id",
+      "--name-only",
+      "-r",
+      "-z",
+      commitOid,
+    );
+    return raw
+      .split("\0")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 200);
+  } catch {
+    return [];
+  }
+}
+
 export function removeDetachedWorktree(
   repoPath: string,
   worktreePath: string,
