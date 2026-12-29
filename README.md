@@ -1,115 +1,188 @@
-# BitDesk (provisional name)
+# BitDesk (`bk`)
 
-A **CLI-first** coordination kernel for AI engineering agents. TypeScript + Bun 1.5 + local SQLite (schema v6). Check `--timeout` defaults to `0` (unlimited, no upper cap).
+![version](https://img.shields.io/badge/version-0.0.1-blue)
+![runtime](https://img.shields.io/badge/Bun-%3E%3D1.5-black)
+![schema](https://img.shields.io/badge/SQLite-schema%20v6-informational)
+![status](https://img.shields.io/badge/status-field%20testing%20(nt--sidecar)-orange)
 
-**Status:** Core CLI workflow kernel (Migrations 1–3) and isolated OpenCode v2.6.7 adapter are implemented and tested. It is **not** a network daemon, dashboard, or multi-user security sandbox.
+A **CLI-first coordination kernel for AI engineering agents** — TypeScript, Bun 1.5, and local SQLite (WAL, schema v6).
 
-## What is implemented (Migrations 1–3)
+Instead of passing bulky YAML handoff files or long chat transcripts between models, agents coordinate through short, deterministic CLI commands backed by `BEGIN IMMEDIATE` SQLite transactions, immutable audit events, clean Git snapshots, argv-only acceptance checks, and independent review gates.
 
-- **Foundation (Migration 1):** Canonical Git repository bindings (`--git-common-dir`, worktree-aware) + persisted `machine-id`, agent registry (`register`/`enable`/`disable`/`list`), sessions (`start`/`status`/`close`), task-scoped role assignments (`assign`/`claim`/`release`/`revoke`/`heartbeat`, monotonic `lease_epoch`), durable messages & inbox (`send`/`inbox`/`show`/`ack`, idempotency keys, cursor pagination), append-only `events`, and `task next` / `task timeline`.
-- **Contracts & lanes (Migration 2):** Explicit `patch` and `feature` task lanes, `task pause`/`resume`, versioned `contract_drafts`, requirements (`contract req add/remove`), argv-only acceptance checks (`contract check add/remove`), and atomic `contract seal` / `--revise` (which invalidates downstream plans/work/checks on revision).
-- **Patch & feature workflows (Migration 3):**
-  - Feature-lane `research add`/`submit` (or explicit `--waive-research`), `plan step add`/`list`/`submit`/`show`, and requirement coverage enforcement (`plan submit` blocks unaddressed mandatory requirements).
-  - Clean-Git commit/tree `snapshots`, `work submit`, and detached clean-worktree check execution (`check run --all|--check`, argv-only, stripped env allowlist, PGID timeout kill, secret redaction, content-addressed `objects/`, `evidence show`, `check recover`).
-  - Independent `agent_id` reviews (`review show`, `review finding add`, `review finding resolve`, `review approve`, `review reject`) enforced by both domain logic and SQLite triggers (blocking self-review across sessions, stale Git snapshots, and unresolved findings).
-  - Explicit operator delivery (`task deliver --kind handoff|merge|deploy`) requiring `verified` stage, plus `backup` (`VACUUM INTO` + object manifest), `restore --force`, and `doctor`.
-- **OpenCode V2 adapter (`adapters/opencode/`):** `default export { id, setup() }` plugin registering `bk_next`, `bk_inbox`, `bk_inbox_ack`, `bk_message_send`, `bk_work_submit`, `bk_check_run`, and `bk_review_show`, with `execute.after` CR collapse, secret redaction, and `1/3 + 2/3` head/tail spill shaping. Verified against isolated OpenCode v2.6.7 without touching `~/.config/opencode`.
-- **Benchmark & naming shortlist:** Reproducible CLI vs baseline YAML benchmark ([`scripts/benchmark.ts`](scripts/benchmark.ts), [`docs/BENCHMARK.md`](docs/BENCHMARK.md)) and collision-checked 3–4 letter CLI naming shortlist ([`docs/CLI_NAMING.md`](docs/CLI_NAMING.md)).
+> **Status (`v0.0.1`):** Provisional name (`BitDesk` / `bk`). Actively field-tested against the `nt-sidecar` project to shake out real multi-agent workflow edge cases. Expect rough edges and breaking refinements while dogfooding.
 
-### Deferred (not implemented)
+---
 
-- `task_dependencies` DAG edges, `outbox` delivery worker, `policies` table, persistent background daemon, HTTP/MCP adapters, web dashboard, and OS-level multi-user sandbox isolation.
+## Why `bk`
 
-## Why this exists
+- **Tiny coordination overhead:** Default output is compact plain text — 1 line on mutations, ≤4 lines on `bk next`, stable `ERR <CODE>` on failures. No raw JSON or giant logs unless asked.
+- **Deterministic gates, not advisory markdown:** Enforces clean Git trees, contract requirement coverage, passing acceptance checks, and distinct `agent_id` reviews in both domain logic and SQLite triggers.
+- **Zero boilerplate for LLMs:** Every role uses the same four verbs (`inbox` · `add` · `edit` · `finish`). The CLI auto-detects the repo from your Git cwd (including subdirectories & worktrees), auto-claims offered/unassigned roles, auto-generates short sequential IDs (`T-1`, `P-1`, `C-1`, `W-1`, `CR-1`), and auto-routes handoff notices.
 
-Instead of writing large YAML handoff documents (`~112 KB` / `~28k` tokens for one core task set in the baseline workflow) or forwarding chat transcripts between models, agents invoke concise CLI commands. Default outputs are bounded plain text: `1` line on mutations, `<=4` lines on `task next`, and `ERR CODE` with nonzero exit codes on failures. See [`docs/BENCHMARK.md`](docs/BENCHMARK.md) for reproducible numbers.
+---
 
-## Current CLI
+## Quick Start
+
+Requires [Bun](https://bun.sh) ≥ 1.5 and Git.
 
 ```sh
-# From the repository root on the Linux server:
-~/.bun/bin/bun src/cli.ts version
-~/.bun/bin/bun src/cli.ts help
-
-# Compile to a standalone CLI, requiring no Bun installation at runtime:
-~/.bun/bin/bun run build
-./dist/bk version
+git clone https://github.com/youssefvdel/agent-engine.git
+cd agent-engine
+bun run build                          # compiles dist/bk (+ dist/bitdesk symlink)
+ln -sf "$(pwd)/dist/bk" ~/.local/bin/bk
+bk version
 ```
 
-## Example two-agent patch & feature flow
+Verify the compiled binary runs anywhere:
 
 ```sh
-# Inside any Git repo (auto-inits DB, auto-detects repo, auto-gens short IDs T-1, A-1, S-1):
-bk agent register --name "OpenCode builder" --provider opencode --model weak-model
-bk agent register --name "External judge" --provider external --model strong-model
+# Inside any Git repository (auto-initializes ~/.local/state/bitdesk on first use)
+bk agent register --name "Builder" --provider opencode --model your-builder-model
+bk agent register --name "Reviewer" --provider external --model your-reviewer-model
 bk session start --agent A-1
 bk session start --agent A-2
+```
 
-# Fast patch lane (1 command to create + seal REQ-1 & ACC-1):
-bk lead start --title "Fix authentication" --goal "Handle expired credentials" -- bun test tests/auth.test.ts
+---
 
-# Builder commits clean Git changes, submits snapshot + runs checks (auto-claims builder role):
+## Workflows
+
+### Patch lane (fast bug fixes / small changes)
+
+```sh
+# 1. Create task + seal REQ-1 & ACC-1 in one command
+bk lead start --title "Fix auth expiry" --goal "Handle expired tokens" -- bun test tests/auth.test.ts
+
+# 2. Commit clean Git changes, submit snapshot & run checks (auto-claims builder)
 bk build finish --summary "Reject expired tokens" --session S-1
 
-# Independent judge (distinct agent_id) approves, and lead delivers (auto-claims judge role):
-bk review finish --approve --note "Verified checks and diff" --session S-2
+# 3. Independent reviewer (distinct agent_id) approves (auto-claims judge)
+bk review finish --approve --note "Checks and diff verified" --session S-2
+
+# 4. Deliver
 bk lead finish --kind merge --ref main --note "Shipped"
 ```
 
-*(See [docs/COMMANDS.md](docs/COMMANDS.md) for the full minimal CLI and `bk lead contract` multi-requirement workflows. Roles auto-claim on first `add`/`edit`/`finish`; `--role` accepts both `orchestrator`/`explorer`/`planner`/`builder`/`judge` and short aliases `lead`/`explore`/`plan`/`build`/`review`.)*
-
-### Compact protocol
-
-```text
-OK task=T-... lane=patch state=draft version=0
-OK contract=C-... rev=1 stage=building version=1
-OK work=W-... snapshot=G-... rev=1 stage=verifying checks=1
-OK checks=1 passed=1 failed=0 stage=work_review
-OK review=V-... task=T-... stage=verified version=8
-OK delivery=DL-... task=T-... stage=delivered version=9
-```
-
-A normal success mutation returns one line. An error returns a stable `ERR <CODE>` and nonzero exit status, never a stack trace.
-
-## Runtime/storage
-
-Local Linux server:
-- Default DB `~/.local/state/bitdesk/bitdesk.sqlite` (SQLite WAL).
-- Default evidence/backup root `~/.local/state/bitdesk/` (`objects/sha256/`, `backups/`, `worktrees/`).
-- Override for tests via `BITDESK_HOME=/path/to/private-dir` or `--home`.
-- Source repositories stay at their existing Git roots. Registering a project does not modify its repository; `check run` executes in a temporary detached Git worktree (or pass `--in-repo` / `BITDESK_CHECK_USE_REPO=1` for clean HEAD when gitignored fixtures are needed).
-- **Check output & failure evidence:** Capture is capped at 8 MiB per stream (appends `[output truncated at 8MiB]` when exceeded). Avoid silently redirecting check output to a file (`OBJECTS stdout=- stderr=-`); use `cmd > log 2>&1; rc=$?; tail -40 log; exit $rc` so failed `CR-*` runs retain their failure tail. Inspect blobs with `bk show <sha64> --lines N --offset M` (up to 5000 lines).
-- **Backups:** `bk backup` includes `bitdesk.sqlite` (`VACUUM INTO`), `machine-id`, and all `objects/` blobs verified against `manifest.json` on `bk restore`. Run `bk backup` before risky operations or manual schema changes; automatic pre-migration backups are kept under `~/.local/state/bitdesk/backups/v<N>/` (no automatic pruning).
-- Windows clients can run commands over SSH. **Never** open this WAL database directly through the SMB/Y: network drive.
-
-This is **cooperative local automation**, not isolation from malicious same-user agents. An unrestricted shell-capable agent could bypass workflow role checks by touching files or SQLite directly. Protected daemon/OS account isolation is future security work.
-
-## Development gates
+### Feature lane (research → plan → review → build → review → deliver)
 
 ```sh
-~/.bun/bin/bun check --no-script
-~/.bun/bin/bun lint --no-script --type-aware --max-warnings 0 src tests scripts/benchmark.ts
-~/.bun/bin/bun fmt --check src tests scripts/benchmark.ts
-~/.bun/bin/bun test
-python3 tests/schema_audit.py
-~/.bun/bin/bun run build
-bash tests/cli_smoke.sh
-~/.bun/bin/bun run scripts/benchmark.ts
+bk lead start --lane feature --title "Add feature" --goal "..." -- bun test
+bk explore add --text "..." --session S-exp        # separate batches with ---
+bk explore finish --summary "..." --session S-exp
+bk plan add --title "..." --reqs REQ-1 --text "..." --session S-plan
+bk plan finish --summary "..." --session S-plan
+bk review finish --approve --note "Plan looks good" --session S-judge
+bk build finish --summary "..." --session S-build
+bk review finish --approve --note "Work looks good" --session S-judge
+bk lead finish --kind merge --ref main --note "Shipped"
 ```
 
-## Architecture & reference documentation
+### Role command surface
 
-- [High-level architecture](docs/ARCHITECTURE.md)
-- [Complete 29-table target database design](docs/DATA_MODEL.md)
-- [Full target SQL DDL](db/schema-target.sql) — *future target reference, NOT deployed verbatim*
-- [Agent CLI tool inputs and compact outputs](docs/CLI_PROTOCOL.md)
-- [Task/review/check/message state machines and traces](docs/WORKFLOWS.md)
-- [Threat model, crash recovery, Git rules](docs/SECURITY_RECOVERY.md)
-- [Requirements ↔ tests, gap register](docs/TRACEABILITY.md)
-- [Top-down / bottom-up design audit](docs/ARCHITECTURE_REVIEW.md)
-- [Reproducible benchmark vs baseline YAML](docs/BENCHMARK.md)
-- [Collision-checked CLI naming shortlist](docs/CLI_NAMING.md)
+| Role | Commands |
+| --- | --- |
+| **`bk lead`** | `start`, `inbox`, `finish` *(seal draft or deliver verified)*, `task (new\|list\|assign\|revoke\|pause\|resume\|cancel)`, `contract (start\|show [--full]\|req\|check)`, `project (add\|list)` |
+| **`bk explore`** | `inbox`, `add`, `edit <KEY>`, `finish` *(→ `plan`)* |
+| **`bk plan`** | `inbox`, `add`, `edit <KEY>`, `finish` *(→ `review`)* |
+| **`bk build`** | `inbox`, `finish` *(submit + run checks + detect file conflicts)*, `check (run\|list\|recover)` |
+| **`bk review`** | `inbox`, `show <PL-*\|W-*>`, `add` *(finding)*, `edit <RF-ID>`, `resolve`, `finish (--approve\|--reject)` |
 
-The actually deployed migrations are embedded in [src/migrations.ts](src/migrations.ts) (v1 foundation, v2 contracts, v3 workflow); unimplemented target tables (`outbox`, `policies`, `task_dependencies`) remain deferred.
+Shared core: `next`, `status`, `show <ID>`, `log`, `inbox [ack]`, `message send`, `agent`, `session`, `web`, `init`, `migrate`, `doctor`, `backup`, `restore`, `help`, `version`. See [docs/COMMANDS.md](docs/COMMANDS.md) for the concise reference.
 
-No changes are made to live `~/.config/opencode` or `~/Projects/agent-design`, and no automatic push/deploy or CLI rename is applied without explicit user approval.
+---
+
+## Inspecting State & Evidence
+
+`bk show` works across every entity ID:
+
+```sh
+bk status --session S-1                  # session, active task + title, unread count
+bk show T-1                              # stage, lane, contract/plan/work links, title, goal, last 5 events
+bk show C-1                              # full contract: every REQ (detail) & CHECK (argv, cwd, timeout, reqs)
+bk show CD-1                             # editing contract draft
+bk show RS-1 / bk show RD-1              # sealed research / draft research + all items
+bk show PL-1 [--step S1]                 # full plan summary, steps, or full step detail
+bk show W-1                              # full work summary, commit SHA, changed files, check counts
+bk show CR-1                             # check status + full 64-hex stdout/stderr SHAs
+bk show CR-1 --stdout --lines 200        # direct log paging (--stderr, --offset N, up to 5000 lines)
+bk show <sha-or-prefix>                  # unique object SHA prefix (>=7 hex chars)
+```
+
+`bk lead contract show <TASK> --full` prints the same full contract view as `bk show C-*` (without `--full`, it stays a compact 3-line summary).
+
+---
+
+## Check Execution & Operational Notes
+
+- **Detached clean worktrees by default:** Checks run in a temporary detached Git worktree from the snapshot commit. For repositories that rely on gitignored local fixtures or symlinks, pass `--in-repo` (or set `BITDESK_CHECK_USE_REPO=1`) to run in the primary repository tree once HEAD matches the snapshot and `git status` is clean.
+- **Timeouts:** `--timeout SEC` defaults to `0` (**unlimited**, no upper cap). Pass a positive integer to enforce a process-group timeout kill.
+- **Output capture & redaction:** Each stream is capped at 8 MiB (appending `[output truncated at 8MiB]` when exceeded) and redacted in linear time for common secret patterns before storing in `objects/`. Avoid silently redirecting check output to a file (`OBJECTS stdout=- stderr=-`); use `cmd > log 2>&1; rc=$?; tail -40 log; exit $rc` so failed `CR-*` runs keep their failure tail.
+- **Lease auto-refresh:** Active, non-expired assignment leases extend automatically by 30 minutes on session activity and every 10 minutes while checks run (expired leases are never resurrected).
+- **Environment allowlist:** Check subprocesses run with a minimal env allowlist (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TZ`, `TMPDIR`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`).
+
+---
+
+## What Is Implemented (Schema v6)
+
+| Migration | Scope |
+| --- | --- |
+| **v1 `foundation`** | Canonical Git bindings (`--git-common-dir`, worktree-aware, `.git/config` auto-rebind on move/rename), persisted `machine-id`, agents, sessions, task-scoped assignments with monotonic `lease_epoch`, durable inbox/messages with idempotency keys & cursor pagination, append-only `events` |
+| **v2 `contracts`** | `patch` and `feature` lanes, `pause`/`resume`, versioned `contract_drafts`, requirements, argv-only acceptance checks, atomic seal & `--revise` (invalidating downstream drafts/plans/work/checks) |
+| **v3 `workflow`** | Research & plan drafts, requirement coverage checks, clean-Git snapshots, detached/in-repo check runner, content-addressed `objects/`, distinct-`agent_id` reviews with SQLite trigger enforcement, findings & resolutions, delivery records, `backup`/`restore`/`doctor` |
+| **v4 `dependencies`** | `task_dependencies` DAG edges (cycle & cross-project guards, serial/parallel wave gating) |
+| **v5–v6 `timeout_unlimited`** | Check timeout cap removed; default `0` (unlimited) |
+
+Also included:
+- **Local read-only web UI (`bk web`):** Serves project, task, and evidence views (default `127.0.0.1:4310`; runs from any directory without prior `bk init`).
+- **OpenCode V2 adapter (`adapters/opencode/`):** Registers `bk_*` tools with CR collapse, secret redaction, and head/tail output shaping.
+- **Agent skills (`skills/`):** Drop-in skill guides (`bk`, `bk-lead`, `bk-explore`, `bk-plan`, `bk-build`, `bk-review`).
+
+**Not implemented (by design for v0.0.1):** Background daemon, HTTP/MCP server, multi-user auth, OS sandbox isolation, `outbox` delivery worker, `policies` table.
+
+---
+
+## Benchmark Snapshot
+
+Measured against the baseline YAML handoff workflow (`docs/BENCHMARK.md`, run on `linux/x64`, Bun 1.5.0; re-run `bun run scripts/benchmark.ts` to measure the current binary):
+
+- Baseline core 7-YAML handoff payload: **112,523 B (~28,131 est. tokens)**
+- BitDesk CLI patch lane payload: **1,926 B (~482 est. tokens, 98.3% smaller)**
+- BitDesk CLI feature lane payload (incl. 2 rejections): **3,974 B (~994 est. tokens, 96.5% smaller)**
+- Enforced adversarial defect gates: **8/8 (100%) blocked** with nonzero exit codes and zero partial writes
+- Typical warm compiled CLI latency: **~21–29 ms**
+
+---
+
+## Storage, Backups & Safety
+
+- **Database:** `~/.local/state/bitdesk/bitdesk.sqlite` (SQLite WAL).
+- **Evidence & backups:** `~/.local/state/bitdesk/` (`objects/sha256/`, `backups/`, `worktrees/`).
+- **Override:** `BITDESK_HOME=/path/to/dir` or `--home`.
+- **Backups:** `bk backup` captures `bitdesk.sqlite` (`VACUUM INTO`), `machine-id`, and every `objects/` blob validated against `manifest.json` on `bk restore --force`. Run `bk backup` before risky ops or manual schema changes. Automatic pre-migration backups live under `backups/v<N>/` (no automatic pruning).
+- **Windows / network drives:** Run `bk` over SSH on the Linux host. **Never** open the SQLite WAL database directly over SMB or mapped network drives.
+- **Threat model:** Cooperative same-user local automation only — not isolation from malicious shell-capable agents sharing the same OS account.
+
+---
+
+## Development Gates
+
+```sh
+bun check --no-script
+bun lint --no-script --type-aware --max-warnings 0 adapters src tests scripts/benchmark.ts
+bun fmt --check adapters src tests scripts/benchmark.ts
+bun test
+python3 tests/schema_audit.py
+bun run build
+bash tests/cli_smoke.sh
+```
+
+---
+
+## Documentation
+
+- [CLI Reference](docs/COMMANDS.md) · [CLI Protocol](docs/CLI_PROTOCOL.md) · [Workflows](docs/WORKFLOWS.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Architecture Review](docs/ARCHITECTURE_REVIEW.md) · [Security & Recovery](docs/SECURITY_RECOVERY.md)
+- [Benchmark](docs/BENCHMARK.md) · [Traceability](docs/TRACEABILITY.md) · [Naming Shortlist](docs/CLI_NAMING.md)
+- [Target Data Model (future, not deployed verbatim)](docs/DATA_MODEL.md) · [Target SQL](db/schema-target.sql)
+
+Deployed migrations live exclusively in [src/migrations.ts](src/migrations.ts).
