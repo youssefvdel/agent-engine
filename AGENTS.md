@@ -21,6 +21,7 @@ The name BitDesk is provisional. Build no dashboard or daemon until the CLI core
 - Use prepared SQL, argv-based subprocesses and exact Git roots. Never interpolate model text into shell commands.
 - No network-accessible server, strong auth or sandbox is present: cooperative same-user only.
 - Never modify `~/.config/opencode`, `~/Projects/agent-design`, or other existing projects without explicit authorization.
+- Version bump on every change (SemVer): small fix/patch → `0.0.x`, mid feature/minor → `0.x.0`, big/breaking → `x.0.0`. Update `package.json`, `web/package.json`, `src/cli.ts`, `src/cli_help.ts`, `tests/engine.test.ts`, `tests/cli_smoke.sh`, `docs/COMMANDS.md`, and `README.md`, then tag & publish the GitHub release with matching `bitdesk-linux-x64.tar.gz` + `.sha256` assets.
 
 ## Mandatory test gates (Bun 1.5)
 ```sh

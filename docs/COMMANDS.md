@@ -1,6 +1,6 @@
 # BitDesk (`bk`) — Minimal Self-Describing CLI Reference
 
-> Single source of truth for the implemented CLI in `src/cli.ts`, `src/cli_roles.ts`, `src/role_simple.ts`, and `src/cli_help.ts` (v0.0.1, schema v7).
+> Single source of truth for the implemented CLI in `src/cli.ts`, `src/cli_roles.ts`, `src/role_simple.ts`, and `src/cli_help.ts` (v0.1.0, schema v7).
 > Removed redundant verbs (`seal`, `deliver`, `submit`, `step`, `approve`, `reject`, `finding add`, `<role> next`, `<role> claim`, `task claim|release|heartbeat|graph|depend`) return `ERR USAGE` with a 1-line replacement hint.
 
 ## Roles (every role uses `inbox` · `add` · `edit` · `finish`)

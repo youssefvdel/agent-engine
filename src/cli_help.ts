@@ -1,4 +1,4 @@
-export const TOP_HELP = `bk (bitdesk) v0.0.1 — minimal task desk for AI agents
+export const TOP_HELP = `bk (bitdesk) v0.1.0 — minimal task desk for AI agents
 usage: bk <role|command> [<args>] [--help]
 
 Roles (every role uses: inbox · add · edit · finish):
