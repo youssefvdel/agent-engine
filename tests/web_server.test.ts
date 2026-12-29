@@ -232,6 +232,32 @@ test("startWebServer binds custom host/port, serves HTTP, and stops cleanly", as
   }
 });
 
+test("startWebServer auto-initializes when run against a brand-new home dir", async () => {
+  const root = mkdtempSync(join(tmpdir(), "bitdesk-web-empty-"));
+  const home = join(root, "fresh-state");
+  const webDir = join(root, "web");
+  mkdirSync(webDir, { recursive: true });
+  writeFileSync(
+    join(webDir, "index.html"),
+    "<!doctype html><title>BitDesk</title>",
+  );
+  const server = startWebServer({
+    home,
+    host: "127.0.0.1",
+    port: 0,
+    webDir,
+  });
+  try {
+    const res = await fetch(`${server.url}/api/overview`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { projects: unknown[] };
+    expect(body.projects).toEqual([]);
+  } finally {
+    server.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("cli help covers web --host/--port and sync dispatch rejects web", () => {
   const f = createFixture();
   expect(dispatch(["web", "--help"], f.home)).toContain(

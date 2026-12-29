@@ -715,9 +715,10 @@ export function startWebServer(
     options.port === undefined
       ? 4310
       : nonnegativeInteger(options.port, "port", 65535);
-  const store = new Store(
-    options.home === undefined ? {} : { home: options.home },
-  );
+  const store = new Store({
+    ...(options.home === undefined ? {} : { home: options.home }),
+    initialize: true,
+  });
   const webDir = options.webDir ?? defaultWebDir();
   const server = Bun.serve({
     hostname: host,
