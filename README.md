@@ -26,8 +26,8 @@ Instead of passing bulky YAML handoff files or long chat transcripts between mod
 Requires [Bun](https://bun.sh) ≥ 1.5 and Git.
 
 ```sh
-git clone https://github.com/youssefvdel/agent-engine.git
-cd agent-engine
+git clone https://github.com/youssefvdel/bitdesk.git
+cd bitdesk
 bun run build                          # compiles dist/bk (+ dist/bitdesk symlink)
 ln -sf "$(pwd)/dist/bk" ~/.local/bin/bk
 bk version
