@@ -333,14 +333,8 @@ export function addContractCheck(
   const cwd = relativeCwd(input.cwd);
   const timeoutSec =
     input.timeoutSec === undefined
-      ? 60
-      : nonnegativeInteger(input.timeoutSec, "timeout", 3600);
-  ensure(
-    timeoutSec >= 1,
-    "INVALID_INPUT",
-    "timeout must be between 1 and 3600 seconds",
-    2,
-  );
+      ? 0
+      : nonnegativeInteger(input.timeoutSec, "timeout");
   const reqKeys = Array.from(
     new Set(input.reqKeys.map((k) => keyName(k, "requirement key"))),
   ).sort();
@@ -940,7 +934,7 @@ export function editContractCheck(
     const nextTimeout =
       input.timeoutSec === undefined
         ? row.timeout_sec
-        : Math.max(1, nonnegativeInteger(input.timeoutSec, "timeout", 3600));
+        : nonnegativeInteger(input.timeoutSec, "timeout");
     const nextMandatory =
       input.mandatory === undefined ? row.mandatory : input.mandatory ? 1 : 0;
     let nextReqKeysJson = row.req_keys_json;

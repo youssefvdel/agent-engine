@@ -186,13 +186,25 @@ async function runAllowlistedArgv(input: {
       stderrBytes += slice.byteLength;
     });
 
-    timeoutTimer = setTimeout(() => {
-      timedOut = true;
-      killProcessGroup(child.pid, "SIGTERM");
-      killTimer = setTimeout(() => {
-        killProcessGroup(child.pid, "SIGKILL");
-      }, 2000);
-    }, input.timeoutSec * 1000);
+    if (input.timeoutSec > 0) {
+      const deadlineMs = started + input.timeoutSec * 1000;
+      const armTimeout = () => {
+        const remaining = deadlineMs - Date.now();
+        if (remaining <= 0) {
+          timedOut = true;
+          killProcessGroup(child.pid, "SIGTERM");
+          killTimer = setTimeout(() => {
+            killProcessGroup(child.pid, "SIGKILL");
+          }, 2000);
+          return;
+        }
+        timeoutTimer = setTimeout(
+          armTimeout,
+          Math.min(remaining, 2_147_483_647),
+        );
+      };
+      armTimeout();
+    }
 
     child.on("error", (error) => {
       finish({
@@ -535,7 +547,11 @@ export async function runSingleCheck(
 
     const cmdSha = hashCheckCommand(check);
     const now = utc();
-    const leaseExpires = expiresAfterSeconds(check.timeout_sec + 30);
+    const leaseExpires = expiresAfterSeconds(
+      check.timeout_sec === 0
+        ? 24 * 3600
+        : Math.min(check.timeout_sec + 30, 365 * 24 * 3600),
+    );
     const maxEpoch = runs.reduce((acc, r) => Math.max(acc, r.lease_epoch), 0);
 
     let claimedRunId: string;

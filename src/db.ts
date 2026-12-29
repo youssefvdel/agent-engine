@@ -281,7 +281,7 @@ export class Store {
 
     // Create an online backup before altering any existing database.
     const backupPath = before > 0 ? this.backup(`v${before}`) : null;
-    const needsFkOff = pending.some((m) => m.version === 5);
+    const needsFkOff = pending.some((m) => m.version === 5 || m.version === 6);
     if (needsFkOff) this.db.exec("PRAGMA foreign_keys=OFF");
     try {
       this.write(() => {

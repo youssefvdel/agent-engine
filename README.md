@@ -1,6 +1,6 @@
 # BitDesk (provisional name)
 
-A **CLI-first** coordination kernel for AI engineering agents. TypeScript + Bun 1.5 + local SQLite (schema v3).
+A **CLI-first** coordination kernel for AI engineering agents. TypeScript + Bun 1.5 + local SQLite (schema v6). Check `--timeout` defaults to `0` (unlimited, no upper cap).
 
 **Status:** Core CLI workflow kernel (Migrations 1–3) and isolated OpenCode v2.6.7 adapter are implemented and tested. It is **not** a network daemon, dashboard, or multi-user security sandbox.
 

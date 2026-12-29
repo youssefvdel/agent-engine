@@ -20,7 +20,8 @@
 ## Automatic Behavior (zero extra LLM steps)
 
 - Auto-detects the project from your current Git directory (including subfolders & linked worktrees) for `inbox`, `add`, `finish`, and `lead task list`.
-- Auto-claims offered **or unassigned** roles on first `add` / `finish` (keeps exclusivity, one-role-per-session, and distinct-`agent_id` review).
+- Auto-claims offered **or unassigned** roles on first `add` / `edit` / `finish` (including `orchestrator` on `bk lead contract` / `bk lead finish`).
+- Check `--timeout SEC` defaults to `0` (**unlimited**, no upper cap); explicit positive `N` enforces an `N`-second kill timer.
 - Auto-resolves `<TASK>`, `<PL-*|W-*>`, `--if-version`, `--if-draft-version`, and `--role` on `assign`.
 - Auto-generates sequential keys (`R1`, `R2`, `S1`, `S2`).
 - Auto-detects overlapping Git files on `bk build finish` (`CONFLICT files=... with=...`).

@@ -392,7 +392,6 @@ function handleContract(
             timeoutSec: nonnegativeInteger(
               getFlag(p.flags, "timeout"),
               "timeout",
-              3600,
             ),
           }
         : {}),
@@ -469,7 +468,6 @@ function handleContract(
             timeoutSec: nonnegativeInteger(
               getFlag(p.flags, "timeout"),
               "timeout",
-              3600,
             ),
           }
         : {}),

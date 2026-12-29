@@ -190,6 +190,7 @@ def audit_live_migrations() -> None:
     v3_sql = extract_ts_sql(src, "MIGRATION_3_WORKFLOW")
     v4_sql = extract_ts_sql(src, "MIGRATION_4_DEPENDENCIES")
     v5_sql = extract_ts_sql(src, "MIGRATION_5_TIMEOUT")
+    v6_sql = extract_ts_sql(src, "MIGRATION_6_UNLIMITED_TIMEOUT")
 
     db = sqlite3.connect(":memory:")
     db.execute("PRAGMA foreign_keys=ON")
@@ -199,6 +200,7 @@ def audit_live_migrations() -> None:
     db.executescript(v4_sql)
     db.execute("PRAGMA foreign_keys=OFF")
     db.executescript(v5_sql)
+    db.executescript(v6_sql)
     db.execute("PRAGMA foreign_keys=ON")
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     assert query(db, "PRAGMA foreign_keys") == (1,)

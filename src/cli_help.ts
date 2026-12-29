@@ -48,7 +48,7 @@ const TOPICS: Record<string, string> = {
   contract: `bk lead contract <start|show|req|check>
   start ID [--revise --if-version N] [--waive-research REASON]
   req (add|remove) ID --key K [--title T --text D|--text-file F] [--optional]
-  check (add|remove) ID --key K [--title T --reqs K1,K2 --cwd REL --timeout SEC] -- ARGV...
+  check (add|edit|remove) ID --key K [--title T --reqs K1,K2 --cwd REL --timeout SEC] -- ARGV...  (default timeout: 0 = unlimited, no cap)
   show ID  (use 'bk lead finish' to seal)`,
 
   inbox: `bk inbox [--session ID] [--limit N] [--cursor C]

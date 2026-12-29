@@ -1021,8 +1021,31 @@ test("orchestrator auto-claims offered role, --role lead alias works, and check 
     f.home,
   );
 
-  // 1500s check timeout succeeds (was blocked at 600s); 3601s is rejected.
-  const ck = await dispatchAsync(
+  // Default omitted --timeout is 0 (unlimited), and huge explicit values like 86400s are accepted with no cap.
+  const ckDefault = await dispatchAsync(
+    [
+      "lead",
+      "contract",
+      "check",
+      "add",
+      taskId,
+      "--session",
+      sLead,
+      "--",
+      "echo",
+      "default-unlimited",
+    ],
+    f.home,
+  );
+  expect(ckDefault).toContain("key=ACC-1");
+  const defaultRow = f.engine.store.db
+    .query<{ timeout_sec: number }, [string]>(
+      "SELECT timeout_sec FROM contract_draft_checks WHERE check_key=?",
+    )
+    .get("ACC-1");
+  expect(defaultRow?.timeout_sec).toBe(0);
+
+  const ckHuge = await dispatchAsync(
     [
       "lead",
       "contract",
@@ -1030,35 +1053,22 @@ test("orchestrator auto-claims offered role, --role lead alias works, and check 
       "add",
       taskId,
       "--timeout",
-      "1500",
+      "86400",
       "--session",
       sLead,
       "--",
       "echo",
-      "cargo",
+      "day-long",
     ],
     f.home,
   );
-  expect(ck).toContain("key=ACC-1");
-  await expect(
-    dispatchAsync(
-      [
-        "lead",
-        "contract",
-        "check",
-        "add",
-        taskId,
-        "--timeout",
-        "3601",
-        "--session",
-        sLead,
-        "--",
-        "echo",
-        "too-long",
-      ],
-      f.home,
-    ),
-  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  expect(ckHuge).toContain("key=ACC-2");
+  const hugeRow = f.engine.store.db
+    .query<{ timeout_sec: number }, [string]>(
+      "SELECT timeout_sec FROM contract_draft_checks WHERE check_key=?",
+    )
+    .get("ACC-2");
+  expect(hugeRow?.timeout_sec).toBe(86400);
 
   // Sealing via `bk lead finish --session S-lead` succeeds cleanly!
   const sealed = await dispatchAsync(
