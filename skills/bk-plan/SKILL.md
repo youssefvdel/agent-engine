@@ -23,8 +23,8 @@ Cover near-expiry refresh in tests/auth.test.ts."
 # 3. Edit an existing step in place (before finish)
 bk plan edit S1 --old "old text" --new "new text"   # or --title/--reqs/--text
 
-# 4. Hand off to judge (--summary up to 12000 chars or --summary-file FILE)
-bk plan finish --summary "Two-step expiry fix and test plan"
+# 4. Hand off to judge (--summary up to 12000 chars or --summary-file FILE; optional --next-step / --next-step-file)
+bk plan finish --summary "Two-step expiry fix and test plan" [--next-step "Next: ..."]
 ```
 
 ## After Plan Rejection

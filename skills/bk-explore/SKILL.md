@@ -21,7 +21,7 @@ No test covers refresh within 30s of expiry."
 # 3. Edit an existing finding in place (before finish)
 bk explore edit R1 --old "old text" --new "new text"   # or --text "full replacement"
 
-# 4. Hand off to planner (--summary up to 12000 chars or --summary-file FILE)
-bk explore finish --summary "Mapped auth entry points and test gaps"
+# 4. Hand off to planner (--summary up to 12000 chars or --summary-file FILE; optional --next-step / --next-step-file)
+bk explore finish --summary "Mapped auth entry points and test gaps" [--next-step "Next: ..."]
 ```
 Inspect research drafts/artifacts anytime with `bk show RD-<ID>` or `bk show RS-<ID>`.
